@@ -1,3 +1,7 @@
+// Un solo service worker per questo scope: include anche il gestore push di OneSignal,
+// altrimenti le notifiche arrivano al telefono ma non vengono mostrate.
+importScripts("https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js");
+
 const CACHE = 'the-system-v1';
 const ASSETS = ['/thesystem/', '/thesystem/index.html'];
 
