@@ -1,12 +1,12 @@
 {
   "name": "The System",
   "short_name": "The System",
-  "description": "Studio Brillo Brain — Player: Andrea",
+  "description": "Studio Brillo Brain",
   "start_url": "/thesystem/",
   "scope": "/thesystem/",
   "display": "standalone",
-  "background_color": "#04040a",
-  "theme_color": "#04040a",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
       "src": "/thesystem/icon-192.png",
