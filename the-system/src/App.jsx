@@ -38,8 +38,7 @@ const SB_SCHEMA = {
   leads:    ["id","name","contact","sector","stage","source","notes","contacted","created_at","user_id","website"],
   notes:    ["id","text","created_at","time","user_id"],
   payments: ["id","expected_id","client_id","amount","date","note","type","user_id"],
-  quests:   ["id","text","done","fixed","user_id"],
-  tasks:    ["id","text","done","xp","created_at","done_at","user_id"],
+  tasks:    ["id","text","done","xp","created_at","done_at","due_at","user_id"],
   settings: ["key","value","user_id"],
 };
 
@@ -116,7 +115,7 @@ const DB = {
     if(!getSB()) return;
     await Promise.allSettled([
       DB.upsert("clients",s.clients), DB.upsert("leads",s.leads),
-      DB.upsert("quests",s.quests), DB.upsert("tasks",s.tasks),
+      DB.upsert("tasks",s.tasks),
       DB.upsert("ideas",s.ideas), DB.upsert("goals",s.goals),
       DB.upsert("notes",s.notes), DB.upsert("payments",s.payments),
       DB.setSetting("workout_log",s.workoutLog), DB.setSetting("diet_log",s.dietLog),
@@ -131,10 +130,10 @@ const DB = {
   pullAll: async () => {
     if(!getSB()) return null;
     try {
-      const [clients,leads,quests,tasks,ideas,goals,notes,payments,
+      const [clients,leads,tasks,ideas,goals,notes,payments,
         workoutLog,dietLog,moodLog,weightLog,habitLog,habits,
         slotDays,slotStart,lastReset,apiKeys,smokeLog,focusLog,projects] = await Promise.all([
-        DB.getAll("clients",[]), DB.getAll("leads",[]), DB.getAll("quests",[]),
+        DB.getAll("clients",[]), DB.getAll("leads",[]),
         DB.getAll("tasks",[]), DB.getAll("ideas",[]), DB.getAll("goals",[]),
         DB.getAll("notes",[]), DB.getAll("payments",[]),
         DB.getSetting("workout_log",{}), DB.getSetting("diet_log",{}),
@@ -145,7 +144,7 @@ const DB = {
         DB.getSetting("smoke_log",{}), DB.getSetting("focus_log",{}),
         DB.getSetting("projects",[]),
       ]);
-      return {clients,leads,quests,tasks,ideas,goals,notes,payments,
+      return {clients,leads,tasks,ideas,goals,notes,payments,
         workoutLog,dietLog,moodLog,weightLog,habitLog,habits,
         slotDays,slotStart,lastReset,apiKeys,smokeLog,focusLog,projects};
     } catch { return null; }
@@ -158,20 +157,6 @@ const DB = {
 const PROJECT_STAGES = ["Contatto","Proposta","In corso","Revisione","Consegnato","Pagato"];
 const LEAD_STAGES = ["Da contattare","Contattato","In trattativa","Perso","Convertito"];
 const SECTORS = ["E-commerce","Ristorazione","Professionale","Retail","Fitness","Luxury","Altro"];
-const PENALTY = [{e:"Addominali",n:20},{e:"Flessioni",n:15},{e:"Squat",n:25},{e:"Burpees",n:10},{e:"Plank",n:"60 sec"}];
-const DEFAULT_FIXED = [
-  {id:"f1",text:"Controlla email e rispondi ai clienti",done:false,fixed:true},
-  {id:"f2",text:"Almeno 1 outreach a nuovo lead",done:false,fixed:true},
-  {id:"f3",text:"Aggiorna lo stato di almeno 1 progetto",done:false,fixed:true},
-];
-const RANKS = [
-  {r:"E",label:"Rookie Hunter",min:0,color:"#6b7280"},
-  {r:"D",label:"Iron Hunter",min:100,color:"#cd7f32"},
-  {r:"C",label:"Bronze Hunter",min:300,color:"#9ca3af"},
-  {r:"B",label:"Silver Hunter",min:600,color:"#60a5fa"},
-  {r:"A",label:"Gold Hunter",min:1000,color:"#e2b96f"},
-  {r:"S",label:"Shadow Hunter",min:1500,color:"#a855f7"},
-];
 const MOOD_METRICS = [
   {k:"energia",label:"Energia",icons:["💀","😴","😐","⚡","🔥"]},
   {k:"umore",label:"Umore",icons:["😤","😔","😑","🙂","😄"]},
@@ -275,51 +260,42 @@ const sbReqAuth = async (path, opts={}) => {
 
 const uid = () => Math.random().toString(36).slice(2,10);
 const todayStr = () => new Date().toISOString().slice(0,10);
-const getRank = xp => { let r=RANKS[0]; for(const x of RANKS){if(xp>=x.min)r=x;} return r; };
-const getXP = (clients,leads,quests,tasks=[]) =>
-  quests.filter(q=>q.done).length*20 +
-  leads.filter(l=>l.stage==="Convertito").length*100 +
-  clients.filter(c=>c.stage==="Pagato").length*50 +
-  tasks.filter(t=>t.done).length*15;
 const fmtEur = n => `€${Number(n||0).toLocaleString("it-IT")}`;
 
 // ─── THEME ───────────────────────────────────────────────────────────────────
 const C = {
-  bg:"#03030a", panel:"#07071a", panelAlt:"#09091f",
-  border:"#14142a", borderHi:"#28285a",
-  accent:"#4fc3f7", accentDim:"#0b2030",
-  gold:"#e2b96f", goldDim:"#251500",
-  danger:"#ef4444", dangerDim:"#1a0505",
-  success:"#22c55e", successDim:"#051a0a",
-  purple:"#a855f7", orange:"#f97316",
-  text:"#ccd6f0", textDim:"#40506a", textMuted:"#1e2a40",
+  bg:"#000000", panel:"#1A1A1A", panelAlt:"#141414",
+  border:"rgba(223,255,0,0.28)", borderHi:"rgba(223,255,0,0.55)",
+  accent:"#DFFF00", accentDim:"rgba(223,255,0,0.10)",
+  gold:"#DFFF00", goldDim:"rgba(223,255,0,0.10)",
+  danger:"#ff5a5a", dangerDim:"#1f0a0a",
+  success:"#3ddc84", successDim:"#07170e",
+  purple:"#FFFFFF", orange:"#ff9f43",
+  text:"#FFFFFF", textDim:"#A0A0A0", textMuted:"#5c5c5c",
 };
+const F_NUL = "'Nulshock','Inter',sans-serif";
+const F_UI = "'Inter',system-ui,sans-serif";
 
 // ─── GLOBAL STYLES ────────────────────────────────────────────────────────────
 const GS = () => (
   <style>{`
-    @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700;900&family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    @font-face{font-family:'Nulshock';src:url('${import.meta.env.BASE_URL}Nulshock-Bold.ttf') format('truetype');font-weight:700;font-display:swap;}
     *{box-sizing:border-box;margin:0;padding:0;}
-    body{background:#03030a;overflow-x:hidden;}
+    body{background:#000000;overflow-x:hidden;font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased;}
     ::-webkit-scrollbar{width:3px;}
-    ::-webkit-scrollbar-thumb{background:#28285a;border-radius:2px;}
+    ::-webkit-scrollbar-thumb{background:rgba(223,255,0,0.3);border-radius:2px;}
     input,textarea,select{outline:none;}
-    select option{background:#07071a;color:#ccd6f0;}
-    @keyframes rpulse{0%,100%{text-shadow:0 0 10px currentColor}50%{text-shadow:0 0 30px currentColor,0 0 60px currentColor}}
+    select option{background:#1A1A1A;color:#FFFFFF;}
     @keyframes fadein{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-    @keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
-    .rp{animation:rpulse 2.5s ease-in-out infinite;}
     .fi{animation:fadein 0.22s ease forwards;}
-    .blink::after{content:"▋";animation:blink 1s step-end infinite;color:#4fc3f7;}
     :root{--fs:13px;--fs-sm:11px;--fs-lg:15px;--fs-xl:17px;}
     @media(min-width:768px){:root{--fs:15px;--fs-sm:12px;--fs-lg:17px;--fs-xl:20px;}}
-    @media(min-width:1100px){:root{--fs:17px;--fs-sm:14px;--fs-lg:20px;--fs-xl:24px;}}
-    @media(min-width:1400px){:root{--fs:19px;--fs-sm:15px;--fs-lg:22px;--fs-xl:26px;}}
-    .mono{font-family:'Share Tech Mono',monospace;font-size:var(--fs);}
-    .raj{font-family:'Rajdhani',sans-serif;}
-    .cin{font-family:'Cinzel',serif;}
-    input,select,textarea{font-size:max(16px,var(--fs))!important;}
+    .mono,.raj{font-family:'Inter',system-ui,sans-serif;}
+    .cin{font-family:'Nulshock','Inter',sans-serif;text-transform:uppercase;}
+    input,textarea,select{font-size:max(16px,var(--fs))!important;}
     .app-shell .raj, .app-shell span, .app-shell div{font-size:inherit;}
+    h1{font-weight:700;}
   `}</style>
 );
 
@@ -329,8 +305,8 @@ const Section = ({title, action, subtitle, children}) => (
     {(title||action) && (
       <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",marginBottom:14}}>
         <div>
-          {title && <div style={{fontFamily:"'Cinzel',serif",fontSize:"clamp(15px,1.5vw,22px)",color:C.accent,letterSpacing:"0.12em",textTransform:"uppercase",lineHeight:1}}>{title}</div>}
-          {subtitle && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim,marginTop:5,letterSpacing:"0.08em"}}>{subtitle}</div>}
+          {title && <div style={{fontFamily:F_UI,fontSize:12,fontWeight:600,color:C.accent,letterSpacing:"0.28em",textTransform:"uppercase",lineHeight:1.2}}>/ {title}</div>}
+          {subtitle && <div style={{fontFamily:F_UI,fontSize:13,color:C.textDim,marginTop:5}}>{subtitle}</div>}
         </div>
         {action && <div style={{flexShrink:0,marginLeft:12}}>{action}</div>}
       </div>
@@ -342,15 +318,13 @@ const Section = ({title, action, subtitle, children}) => (
 const Card = ({children, style={}, glow=false, color=null}) => (
   <div style={{
     background: C.panel,
-    border: `1px solid ${glow ? (color||C.borderHi) : C.border}`,
-    borderRadius: 10,
+    border: `1px dashed ${glow ? (color||C.borderHi) : C.border}`,
+    borderRadius: 16,
     padding: "16px 18px",
     position:"relative",
     overflow:"hidden",
-    boxShadow: glow ? `0 0 24px ${(color||C.accent)}0e` : "none",
     ...style
   }}>
-    {glow && <div style={{position:"absolute",top:0,left:0,right:0,height:1,background:`linear-gradient(90deg,transparent,${color||C.accent}66,transparent)`}}/>}
     {children}
   </div>
 );
@@ -364,7 +338,7 @@ const Grid = ({cols=2, children, gap=8}) => (
 );
 
 const Chip = ({children, color=C.textDim, borderColor}) => (
-  <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color,border:`1px solid ${borderColor||color}`,borderRadius:3,padding:"2px 8px",letterSpacing:"0.08em",textTransform:"uppercase",whiteSpace:"nowrap"}}>{children}</span>
+  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color,border:`1px solid ${borderColor||color}`,borderRadius:3,padding:"2px 8px",letterSpacing:"0.08em",textTransform:"uppercase",whiteSpace:"nowrap"}}>{children}</span>
 );
 
 const Dot = ({color}) => (
@@ -373,39 +347,39 @@ const Dot = ({color}) => (
 
 // ─── FORM PRIMITIVES ─────────────────────────────────────────────────────────
 const Label = ({children, color}) => (
-  <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:color||C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:4,fontWeight:600}}>{children}</div>
+  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:color||C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:4,fontWeight:600}}>{children}</div>
 );
 
 const Input = ({style={},...p}) => (
   <input style={{
-    width:"100%",background:"#060612",border:`1px solid ${C.border}`,borderRadius:6,
-    color:C.text,padding:"11px 13px",fontSize:16,fontFamily:"'Share Tech Mono',monospace",
+    width:"100%",background:"#0d0d0d",border:`1px dashed ${C.border}`,borderRadius:6,
+    color:C.text,padding:"11px 13px",fontSize:16,fontFamily:"'Inter',system-ui,sans-serif",
     marginBottom:10,transition:"border-color .2s",letterSpacing:"0.02em",...style
   }} onFocus={e=>e.target.style.borderColor=C.borderHi} onBlur={e=>e.target.style.borderColor=C.border} {...p}/>
 );
 
 const Select = ({children,style={},...p}) => (
   <select style={{
-    width:"100%",background:"#060612",border:`1px solid ${C.border}`,borderRadius:6,
-    color:C.text,padding:"9px 12px",fontSize:15,fontFamily:"'Share Tech Mono',monospace",
+    width:"100%",background:"#0d0d0d",border:`1px dashed ${C.border}`,borderRadius:6,
+    color:C.text,padding:"9px 12px",fontSize:15,fontFamily:"'Inter',system-ui,sans-serif",
     marginBottom:10,cursor:"pointer",...style
   }} {...p}>{children}</select>
 );
 
 const Textarea = ({style={},...p}) => (
   <textarea style={{
-    width:"100%",background:"#060612",border:`1px solid ${C.border}`,borderRadius:6,
-    color:C.text,padding:"9px 12px",fontSize:15,fontFamily:"'Share Tech Mono',monospace",
+    width:"100%",background:"#0d0d0d",border:`1px dashed ${C.border}`,borderRadius:6,
+    color:C.text,padding:"9px 12px",fontSize:15,fontFamily:"'Inter',system-ui,sans-serif",
     resize:"vertical",marginBottom:10,lineHeight:1.65,...style
   }} onFocus={e=>e.target.style.borderColor=C.borderHi} onBlur={e=>e.target.style.borderColor=C.border} {...p}/>
 );
 
 // ─── BUTTONS ─────────────────────────────────────────────────────────────────
 const Btn = ({children, variant="primary", style={}, size="md", ...p}) => {
-  const sizes = {sm:"6px 10px",md:"9px 16px",lg:"12px 20px"};
+  const sizes = {sm:"6px 12px",md:"10px 18px",lg:"13px 22px"};
   const variants = {
-    primary:{bg:`linear-gradient(135deg,${C.accentDim},#050f18)`,border:C.accent,color:C.accent},
-    gold:{bg:`linear-gradient(135deg,${C.goldDim},#0a0700)`,border:C.gold,color:C.gold},
+    primary:{bg:C.accent,border:C.accent,color:"#000"},
+    gold:{bg:"transparent",border:C.accent,color:C.accent},
     danger:{bg:"transparent",border:C.border,color:C.textDim},
     ghost:{bg:"transparent",border:C.border,color:C.textDim},
     success:{bg:C.successDim,border:C.success,color:C.success},
@@ -413,23 +387,23 @@ const Btn = ({children, variant="primary", style={}, size="md", ...p}) => {
   const v = variants[variant]||variants.primary;
   return (
     <button style={{
-      background:v.bg,border:`1px solid ${v.border}`,borderRadius:5,color:v.color,
-      padding:sizes[size]||sizes.md,cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",
-      fontWeight:700,fontSize:size==="sm"?10:12,letterSpacing:"0.1em",textTransform:"uppercase",
+      background:v.bg,border:`1px ${variant==="primary"?"solid":"dashed"} ${v.border}`,borderRadius:12,color:v.color,
+      padding:sizes[size]||sizes.md,cursor:"pointer",fontFamily:F_UI,
+      fontWeight:700,fontSize:size==="sm"?11:12,letterSpacing:"0.1em",textTransform:"uppercase",
       transition:"all .2s",display:"inline-flex",alignItems:"center",gap:5,...style
     }}
-    onMouseEnter={e=>{if(variant==="primary")e.currentTarget.style.boxShadow=`0 0 14px ${C.accent}44`;if(variant==="danger"){e.currentTarget.style.borderColor=C.danger;e.currentTarget.style.color=C.danger;}}}
-    onMouseLeave={e=>{e.currentTarget.style.boxShadow="";if(variant==="danger"){e.currentTarget.style.borderColor=C.border;e.currentTarget.style.color=C.textDim;}}}
+    onMouseEnter={e=>{if(variant==="danger"){e.currentTarget.style.borderColor=C.danger;e.currentTarget.style.color=C.danger;}}}
+    onMouseLeave={e=>{if(variant==="danger"){e.currentTarget.style.borderColor=C.border;e.currentTarget.style.color=C.textDim;}}}
     {...p}>{children}</button>
   );
 };
 
 // ─── MODAL ────────────────────────────────────────────────────────────────────
 const Modal = ({title, subtitle, onClose, children}) => (
-  <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.92)",backdropFilter:"blur(10px)",zIndex:300,display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"10px"}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
-    <div style={{background:C.panel,border:`1px solid ${C.borderHi}`,borderRadius:10,width:"100%",maxWidth:520,maxHeight:"calc(100dvh - 20px)",display:"flex",flexDirection:"column",boxShadow:`0 0 40px ${C.accent}10`}} onClick={e=>e.stopPropagation()}>
-      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"12px 16px",borderBottom:`1px solid ${C.border}`,flexShrink:0}}>
-        <div style={{fontFamily:"'Cinzel',serif",fontSize:15,color:C.accent,letterSpacing:"0.15em",textTransform:"uppercase"}}>{title}</div>
+  <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.9)",backdropFilter:"blur(10px)",zIndex:300,display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"10px"}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+    <div style={{background:C.panel,border:`1px dashed ${C.borderHi}`,borderRadius:16,width:"100%",maxWidth:520,maxHeight:"calc(100dvh - 20px)",display:"flex",flexDirection:"column"}} onClick={e=>e.stopPropagation()}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"12px 16px",borderBottom:`1px dashed ${C.border}`,flexShrink:0}}>
+        <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:15,color:"#fff",letterSpacing:"0.08em",textTransform:"uppercase"}}>{title}</div>
         <button onClick={onClose} style={{background:"none",border:"none",color:C.textDim,cursor:"pointer",fontSize:20,lineHeight:1,padding:"0 2px",flexShrink:0}}>×</button>
       </div>
       <div style={{overflowY:"auto",overflowX:"hidden",padding:"14px 16px 20px",flex:"1 1 auto",minHeight:0}}>{children}</div>
@@ -441,111 +415,17 @@ const Modal = ({title, subtitle, onClose, children}) => (
 const StatBox = ({label, value, sub, color=C.accent, style={}}) => (
   <Card style={style}>
     <Label>{label}</Label>
-    <div style={{fontFamily:"'Cinzel',serif",fontSize:"clamp(26px,2.5vw,38px)",fontWeight:700,color,lineHeight:1,marginBottom:sub?4:0}}>{value}</div>
-    {sub && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted}}>{sub}</div>}
+    <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:"clamp(26px,2.5vw,38px)",fontWeight:700,color,lineHeight:1,marginBottom:sub?4:0}}>{value}</div>
+    {sub && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textMuted}}>{sub}</div>}
   </Card>
 );
 
 // ─── PROGRESS BAR ─────────────────────────────────────────────────────────────
 const ProgressBar = ({pct, color=C.accent, height=5, style={}}) => (
-  <div style={{background:C.bg,borderRadius:3,height,border:`1px solid ${C.border}`,overflow:"hidden",...style}}>
+  <div style={{background:C.bg,borderRadius:3,height,border:`1px dashed ${C.border}`,overflow:"hidden",...style}}>
     <div style={{width:`${Math.min(pct,100)}%`,height:"100%",background:`linear-gradient(90deg,${color},${color}cc)`,borderRadius:3,transition:"width .6s ease",boxShadow:pct>0?`0 0 6px ${color}66`:"none"}}/>
   </div>
 );
-
-// ─── XP BAR ──────────────────────────────────────────────────────────────────
-const XPBar = ({xp}) => {
-  const rank = getRank(xp);
-  const next = RANKS[RANKS.indexOf(rank)+1];
-  const pct = next ? Math.round((xp-rank.min)/(next.min-rank.min)*100) : 100;
-  return (
-    <Card glow style={{marginBottom:16}}>
-      <Row style={{justifyContent:"space-between",marginBottom:10}}>
-        <div>
-          <div style={{fontFamily:"'Cinzel',serif",fontSize:22,fontWeight:900,color:rank.color,lineHeight:1}} className="rp">{rank.r}-Rank</div>
-          <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginTop:3}}>{rank.label}</div>
-        </div>
-        <div style={{textAlign:"right"}}>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.accent}}>{xp} <span style={{fontSize:15,color:C.textDim}}>XP</span></div>
-          {next && <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.textDim,marginTop:2}}>→ {next.r}: {next.min} XP</div>}
-        </div>
-      </Row>
-      <ProgressBar pct={pct} color={rank.color}/>
-      <Row style={{justifyContent:"space-between",marginTop:4}}>
-        <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted}}>{rank.min}</span>
-        <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textDim}}>{pct}%</span>
-        {next && <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted}}>{next.min}</span>}
-      </Row>
-    </Card>
-  );
-};
-
-// ─── PENALTY MODAL ───────────────────────────────────────────────────────────
-const PenaltyModal = ({quest, failedQuests=[], anthropicKey, onClose}) => {
-  const [penalty, setPenalty] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [done, setDone] = useState(false);
-
-  useEffect(()=>{
-    const gen = async () => {
-      if(!anthropicKey) {
-        // Fallback: random penalty
-        const p = PENALTY[Math.floor(Math.random()*PENALTY.length)];
-        setPenalty({exercise:p.e, reps:p.n, reason:"Esegui ora. Nessuna eccezione."});
-        setLoading(false);
-        return;
-      }
-      try {
-        const allFailed = failedQuests.length > 0 ? failedQuests : [quest];
-        const res = await fetch("https://apify-worker.luciettiandrea.workers.dev/anthropic/v1/messages",{
-          method:"POST",
-          headers:{"Content-Type":"application/json","x-api-key":anthropicKey},
-          body:JSON.stringify({model:"claude-sonnet-4-5",max_tokens:150,messages:[{role:"user",content:`Sei il sistema di penalità di The System (stile Solo Leveling). Andrea ha fallito ${allFailed.length} quest: "${allFailed.map(q=>q.text).join('", "')}". Assegna UNA penalità fisica proporzionale. Rispondi SOLO con JSON: {"exercise":"nome esercizio","reps":numero,"reason":"frase motivazionale corta e dura"}`}]})
-        });
-        const d = await res.json();
-        const p = JSON.parse((d.content?.[0]?.text||"{}").replace(/\`\`\`json|\`\`\`/g,"").trim());
-        setPenalty(p);
-      } catch {
-        const p = PENALTY[Math.floor(Math.random()*PENALTY.length)];
-        setPenalty({exercise:p.e, reps:p.n, reason:"Esegui ora. Nessuna eccezione."});
-      }
-      setLoading(false);
-    };
-    gen();
-  },[]);
-
-  return (
-    <Modal title="⚡ QUEST FAILED — PENALTY" onClose={onClose}>
-      <div style={{textAlign:"center",padding:"8px 0 4px"}}>
-        <div style={{fontFamily:"'Cinzel',serif",fontSize:24,color:C.danger,textShadow:`0 0 20px ${C.danger}`,marginBottom:12}}>PENALITÀ ASSEGNATA</div>
-        <Card style={{marginBottom:12,textAlign:"left"}}>
-          {failedQuests.length>1
-            ? <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim}}>{failedQuests.length} quest fallite</div>
-            : <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.text}}>"{quest.text}"</div>
-          }
-        </Card>
-        {loading ? (
-          <Card glow style={{marginBottom:16,padding:"24px 16px"}}>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.accent}}>Il Sistema sta calcolando la tua punizione...</div>
-          </Card>
-        ) : penalty && (
-          <Card glow color={C.danger} style={{marginBottom:16,padding:"20px 16px",borderColor:C.danger+"66"}}>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:52,fontWeight:900,color:C.danger,lineHeight:1,textShadow:`0 0 30px ${C.danger}`}}>{penalty.reps}</div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:20,color:C.text,fontWeight:700,marginTop:6,letterSpacing:"0.08em",textTransform:"uppercase"}}>{penalty.exercise}</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim,marginTop:10,fontStyle:"italic"}}>"{penalty.reason}"</div>
-          </Card>
-        )}
-        {!loading && !done
-          ? <Btn style={{width:"100%",justifyContent:"center",padding:"13px",borderColor:C.danger,color:C.danger,background:`${C.danger}15`}} onClick={()=>setDone(true)}>[ PENALITÀ COMPLETATA ]</Btn>
-          : !loading && <>
-              <div style={{fontFamily:"'Cinzel',serif",color:C.success,marginBottom:12,fontSize:13,letterSpacing:"0.1em"}}>BENE. NON DIMENTICARLO.</div>
-              <Btn style={{width:"100%",justifyContent:"center"}} onClick={onClose}>[ CHIUDI ]</Btn>
-            </>
-        }
-      </div>
-    </Modal>
-  );
-};
 
 // ─── INVOICE CALCULATOR ──────────────────────────────────────────────────────
 const InvoiceCalc = () => {
@@ -559,7 +439,7 @@ const InvoiceCalc = () => {
     <Grid cols={2} gap={10}>
       {/* Voglio guadagnare X */}
       <Card style={{borderColor:C.gold+"44"}}>
-        <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:11,color:C.gold,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:10,fontWeight:700}}>Voglio guadagnare</div>
+        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.gold,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:10,fontWeight:700}}>Voglio guadagnare</div>
         <Label>Importo netto desiderato (€)</Label>
         <Input
           type="number"
@@ -570,16 +450,16 @@ const InvoiceCalc = () => {
         />
         {wantResult && (
           <div style={{background:`${C.gold}11`,border:`1px solid ${C.gold}44`,borderRadius:6,padding:"10px 12px"}}>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginBottom:4}}>Fattura da emettere</div>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:26,fontWeight:900,color:C.gold,lineHeight:1}}>{fmtEur(wantResult)}</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textDim,marginTop:4}}>{fmtEur(want)} + 43% = {fmtEur(wantResult)}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginBottom:4}}>Fattura da emettere</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:26,fontWeight:900,color:C.gold,lineHeight:1}}>{fmtEur(wantResult)}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textDim,marginTop:4}}>{fmtEur(want)} + 43% = {fmtEur(wantResult)}</div>
           </div>
         )}
       </Card>
 
       {/* Guadagno netto */}
       <Card style={{borderColor:C.success+"44"}}>
-        <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:11,color:C.success,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:10,fontWeight:700}}>Guadagno netto</div>
+        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.success,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:10,fontWeight:700}}>Guadagno netto</div>
         <Label>Importo fattura (€)</Label>
         <Input
           type="number"
@@ -590,381 +470,13 @@ const InvoiceCalc = () => {
         />
         {netResult && (
           <div style={{background:`${C.success}0a`,border:`1px solid ${C.success}44`,borderRadius:6,padding:"10px 12px"}}>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginBottom:4}}>Netto in tasca</div>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:26,fontWeight:900,color:C.success,lineHeight:1}}>{fmtEur(netResult)}</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textDim,marginTop:4}}>{fmtEur(net)} - 30% = {fmtEur(netResult)}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginBottom:4}}>Netto in tasca</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:26,fontWeight:900,color:C.success,lineHeight:1}}>{fmtEur(netResult)}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textDim,marginTop:4}}>{fmtEur(net)} - 30% = {fmtEur(netResult)}</div>
           </div>
         )}
       </Card>
     </Grid>
-  );
-};
-
-// ─── DASHBOARD ───────────────────────────────────────────────────────────────
-const Dashboard = ({clients,leads,quests,tasks,workoutLog,dietLog,moodLog,goals,payments,onWeeklyReview,anthropicKey,smokeLog={},setSmokeLog}) => {
-  const [penaltyFromAlert, setPenaltyFromAlert] = useState(false);
-  const xp = getXP(clients,leads,quests,tasks);
-  const today = todayStr();
-  const active = clients.filter(c=>!["Consegnato","Pagato"].includes(c.stage)).length;
-  const hot = leads.filter(l=>l.stage==="In trattativa").length;
-  const questDone = quests.filter(q=>q.done).length;
-  const questPct = quests.length ? Math.round(questDone/quests.length*100) : 0;
-
-  const yearPayments = payments.filter(p=>p.date?.startsWith(new Date().getFullYear().toString()));
-  const yearTotal = yearPayments.reduce((s,p)=>s+(parseFloat(p.amount)||0),0);
-  const pendingClients = clients.filter(c=>!["Pagato"].includes(c.stage)&&c.income);
-  const pendingTotal = pendingClients.reduce((s,c)=>s+(parseFloat(c.income)||0),0);
-
-  const todayMood = moodLog[today];
-  const todayWorkout = workoutLog[today];
-  const todayDiet = dietLog[today];
-  const moodAvg = todayMood?.scores ? (Object.values(todayMood.scores).reduce((a,b)=>a+b,0)/Object.values(todayMood.scores).length).toFixed(1) : null;
-  const [todayCigs, setTodayCigs] = useState(()=>smokeLog[today]||0);
-  useEffect(()=>{ setTodayCigs(smokeLog[today]||0); },[smokeLog,today]);
-
-  return (
-    <div className="fi">
-      <XPBar xp={xp}/>
-
-      <Row style={{justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-        <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted,letterSpacing:"0.1em"}}>
-          // {new Date().toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long","year":"numeric"}).toUpperCase()}
-        </div>
-        {onWeeklyReview && <button onClick={onWeeklyReview} style={{background:C.accentDim,border:`1px solid ${C.accent}`,borderRadius:5,color:C.accent,cursor:"pointer",padding:"6px 14px",fontFamily:"'Rajdhani',sans-serif",fontSize:14,fontWeight:700,letterSpacing:"0.08em",textTransform:"uppercase"}}>📊 Week Review</button>}
-      </Row>
-
-      {/* Business */}
-      <Section title="Business">
-        <Grid cols={3} gap={8} style={{marginBottom:7}}>
-          <StatBox label="Clienti" value={active} sub="progetti attivi"/>
-          <StatBox label="Lead" value={hot} color={C.gold} sub="in trattativa"/>
-          <StatBox label="Quest" value={`${questDone}/${quests.length}`} color={questPct===100?C.success:questPct>50?C.gold:C.danger} sub={`${questPct}% done`}/>
-        </Grid>
-        <Card>
-          <Row style={{justifyContent:"space-between",alignItems:"flex-end"}}>
-            <div>
-              <Label>Incassato {new Date().getFullYear()}</Label>
-              <div style={{fontFamily:"'Cinzel',serif",fontSize:22,color:C.gold,lineHeight:1}}>{fmtEur(yearTotal)}</div>
-            </div>
-            <div style={{textAlign:"right"}}>
-              <Label>Da incassare</Label>
-              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:pendingTotal>0?C.orange:C.textDim}}>{fmtEur(pendingTotal)}</div>
-            </div>
-          </Row>
-        </Card>
-      </Section>
-
-      {/* Oggi */}
-      <Section title="Oggi">
-        <Grid cols={3} gap={8} style={{marginBottom:7}}>
-          <Card style={{textAlign:"center",padding:"12px 8px"}}>
-            <div style={{fontSize:22,marginBottom:5}}>{todayWorkout?.done?"💪":"🛋️"}</div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:todayWorkout?.done?C.success:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>{todayWorkout?.done?"Allenato":"No WO"}</div>
-            {todayWorkout?.type && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginTop:2}}>{todayWorkout.type}</div>}
-          </Card>
-          <Card style={{textAlign:"center",padding:"12px 8px"}}>
-            <div style={{fontSize:22,marginBottom:5}}>{todayDiet?.ok===true?"✅":todayDiet?.ok===false?"🍕":"🍽️"}</div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:todayDiet?.ok===true?C.success:todayDiet?.ok===false?C.danger:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>
-              {todayDiet?.ok===true?"Dieta ok":todayDiet?.ok===false?"Sgarro":"No log"}
-            </div>
-          </Card>
-          <Card style={{textAlign:"center",padding:"12px 8px"}}>
-            <div style={{fontSize:22,marginBottom:5}}>{todayMood?.emoji||"❓"}</div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:moodAvg>=4?C.success:moodAvg>=3?C.gold:moodAvg?C.danger:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>
-              {moodAvg?`${moodAvg}`:"Check-in"}
-            </div>
-          </Card>
-        </Grid>
-      </Section>
-
-      {/* Sigarette */}
-      <Section title="🚬 Sigarette oggi">
-        <Card glow color={todayCigs>15?C.danger:todayCigs>8?C.orange:C.gold}>
-          <Row style={{alignItems:"center",justifyContent:"space-between"}}>
-            <div>
-              <div style={{fontFamily:"'Cinzel',serif",fontSize:64,fontWeight:900,color:todayCigs>15?C.danger:todayCigs>8?C.orange:C.gold,lineHeight:1}}>{todayCigs}</div>
-              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:14,color:C.textDim,marginTop:4}}>
-                {todayCigs===0?"zero oggi, ottimo":todayCigs<=5?"nella norma":todayCigs<=10?"attenzione":"troppo"}
-              </div>
-            </div>
-            <Row gap={12}>
-              <button onClick={()=>{const v=Math.max(0,todayCigs-1);setSmokeLog&&setSmokeLog(s=>({...s,[today]:v}));setTodayCigs(v);}} style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:8,color:C.text,cursor:"pointer",width:52,height:52,fontSize:26,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center"}}>−</button>
-              <button onClick={()=>{const v=todayCigs+1;setSmokeLog&&setSmokeLog(s=>({...s,[today]:v}));setTodayCigs(v);}} style={{background:C.accentDim,border:`1px solid ${todayCigs>15?C.danger:todayCigs>8?C.orange:C.gold}`,borderRadius:8,color:todayCigs>15?C.danger:todayCigs>8?C.orange:C.gold,cursor:"pointer",width:52,height:52,fontSize:26,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
-            </Row>
-          </Row>
-        </Card>
-      </Section>
-
-      {/* Invoice Calculator */}
-      <Section title="Calcolo Fattura">
-        <InvoiceCalc/>
-      </Section>
-
-      {/* Goals preview */}
-      {goals.filter(g=>!g.done).length > 0 && (
-        <Section title="Goals attivi">
-          <div style={{display:"flex",flexDirection:"column",gap:7}}>
-            {goals.filter(g=>!g.done).slice(0,3).map(g=>{
-              const gStart = g.start!==undefined ? g.start : 0;
-            const descending = gStart > g.target;
-            let pct;
-            if(descending){
-              const total = gStart - g.target;
-              pct = total>0 ? Math.min(Math.round((gStart-(g.current||0))/total*100),100) : 0;
-            } else {
-              pct = Math.min(Math.round((g.current||0)/(g.target||1)*100),100);
-            }
-            pct = Math.max(0,pct);
-              return (
-                <Card key={g.id}>
-                  <Row style={{justifyContent:"space-between",marginBottom:7}}>
-                    <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,fontWeight:600}}>{g.title}</div>
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.accent}}>{pct}%</div>
-                  </Row>
-                  <ProgressBar pct={pct} color={C.purple}/>
-                  {g.target && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted,marginTop:5}}>{g.current||0} / {g.target} {g.unit||""}</div>}
-                </Card>
-              );
-            })}
-          </div>
-        </Section>
-      )}
-
-      {/* Tasks preview in home */}
-      {tasks.filter(t=>!t.done).length > 0 && (
-        <Section title="Task da fare">
-          <Card>
-            <div style={{display:"flex",flexDirection:"column",gap:7}}>
-              {tasks.filter(t=>!t.done).slice(0,5).map(t=>(
-                <Row key={t.id} gap={10}>
-                  <Dot color={C.purple}/>
-                  <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.text,flex:1,lineHeight:1.4}}>{t.text}</span>
-                  {t.xp && <Chip color={C.purple}>+{t.xp}xp</Chip>}
-                </Row>
-              ))}
-              {tasks.filter(t=>!t.done).length>5 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted}}>+{tasks.filter(t=>!t.done).length-5} altri</div>}
-            </div>
-          </Card>
-        </Section>
-      )}
-
-      {/* Alert banners */}
-      {(() => {
-        const alerts = [];
-        const now2 = new Date();
-        const ym = `${now2.getFullYear()}-${String(now2.getMonth()+1).padStart(2,"0")}`;
-        // Overdue payments
-        const overdueLeads = leads.filter(l=>l.stage==="In trattativa").length;
-        if(overdueLeads>0) alerts.push({color:C.gold,icon:"💰",msg:`${overdueLeads} lead in trattativa — hai seguito up?`});
-        // Quest not done end of day
-        const questLeft = quests.filter(q=>!q.done).length;
-        if(questLeft>0 && now2.getHours()>=18) alerts.push({color:C.danger,icon:"⚡",msg:`${questLeft} quest non completate — pena in arrivo`,action:"penalty"});
-        // Tasks old >7 days
-        const oldTasks = tasks.filter(t=>!t.done&&t.createdAt&&((new Date()-new Date(t.createdAt))/(1000*60*60*24))>7).length;
-        if(oldTasks>0) alerts.push({color:C.orange,icon:"📌",msg:`${oldTasks} task aperto da più di 7 giorni`});
-        if(alerts.length===0) return null;
-        return (
-          <div style={{marginBottom:16,display:"flex",flexDirection:"column",gap:6}}>
-            {alerts.map((a,i)=>(
-              <div key={i} style={{background:`${a.color}11`,border:`1px solid ${a.color}44`,borderRadius:7,padding:"9px 13px",display:"flex",alignItems:"center",gap:8}}>
-                <span style={{fontSize:16,flexShrink:0}}>{a.icon}</span>
-                <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:a.color,fontWeight:600}}>{a.msg}</span>
-              </div>
-            ))}
-          </div>
-        );
-      })()}
-      {/* Quest log */}
-      <Section title="Quest Log">
-        <Card>
-          {quests.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted}}>// no quests assigned</div>}
-          <div style={{display:"flex",flexDirection:"column",gap:7}}>
-            {quests.filter(q=>!q.done).map(q=>(
-              <Row key={q.id} gap={10}>
-                <Dot color={C.borderHi}/>
-                <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.text,flex:1,lineHeight:1.4}}>{q.text}</span>
-                {q.fixed && <Chip color={C.textMuted}>fixed</Chip>}
-              </Row>
-            ))}
-            {quests.filter(q=>!q.done).length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.success,textAlign:"center",padding:"8px 0"}}>✓ tutte le quest completate</div>}
-          </div>
-        </Card>
-      </Section>
-      {penaltyFromAlert && (
-        <PenaltyModal quest={quests.filter(q=>!q.done)[0]||{text:"quest non completate"}} failedQuests={quests.filter(q=>!q.done)} anthropicKey={anthropicKey} onClose={()=>setPenaltyFromAlert(false)}/>
-      )}
-    </div>
-  );
-};
-
-
-// ─── QUESTS ──────────────────────────────────────────────────────────────────
-const QuestsView = ({quests, setQuests, moodLog, anthropicKey, onNeedKey}) => {
-  const [newText, setNewText] = useState("");
-  const [penalty, setPenalty] = useState(null);
-  const [editFixed, setEditFixed] = useState(false);
-  const [fixedDraft, setFixedDraft] = useState("");
-  const [showAI, setShowAI] = useState(false);
-  const [resoconto, setResoconto] = useState("");
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiSuggestions, setAiSuggestions] = useState(null);
-  const fixed = quests.filter(q=>q.fixed);
-  const variable = quests.filter(q=>!q.fixed);
-  const done = quests.filter(q=>q.done).length;
-  const pct = quests.length ? Math.round(done/quests.length*100) : 0;
-  const toggle = async id => {
-    const q = quests.find(x=>x.id===id);
-    if(!q) return;
-    const updatedQ = {...q, done:!q.done};
-    setQuests(prev=>prev.map(x=>x.id===id?updatedQ:x));
-    await pushItem("quests", updatedQ);
-  };
-  const addV = () => { if(!newText.trim())return; const nq={id:uid(),text:newText.trim(),done:false,fixed:false}; setQuests(prev=>[...prev,nq]); pushItem("quests",nq); setNewText(""); };
-  const addF = () => { if(!fixedDraft.trim())return; const nq={id:uid(),text:fixedDraft.trim(),done:false,fixed:true}; setQuests(prev=>[...prev,nq]); pushItem("quests",nq); setFixedDraft(""); };
-
-  const today = todayStr();
-  const todayMood = moodLog[today];
-
-  const askAI = async () => {
-    if(!anthropicKey){onNeedKey();return;}
-    setAiLoading(true); setAiSuggestions(null);
-    try {
-      const moodNote = todayMood?.note||"";
-      const moodAvg = todayMood?.scores ? (Object.values(todayMood.scores).reduce((a,b)=>a+b,0)/Object.values(todayMood.scores).length).toFixed(1) : null;
-      const prompt = `Sei The System, l'AI di Andrea (freelance web design, Vicenza, Studio Brillo).
-Quest attuali:
-FISSE: ${fixed.map(q=>q.text).join(" | ")||"nessuna"}
-VARIABILI: ${variable.map(q=>q.text).join(" | ")||"nessuna"}
-Umore oggi: ${todayMood?.emoji||"N/D"} media ${moodAvg||"N/D"}/5
-Nota umore: "${moodNote||"nessuna"}"
-Resoconto: "${resoconto||"nessuno"}"
-
-Analizza e suggerisci modifiche CONCRETE. Rispondi SOLO con JSON:
-{"analisi":"2-3 frasi su come sta andando","rimuovi":["testo esatto quest da togliere"],"aggiungi_fisse":["nuove quest fisse"],"aggiungi_variabili":["nuove quest per oggi"],"modifica":[{"da":"testo originale","a":"testo nuovo"}]}`;
-      const res = await fetch("https://apify-worker.luciettiandrea.workers.dev/anthropic/v1/messages",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":anthropicKey},body:JSON.stringify({model:"claude-sonnet-4-5",max_tokens:600,messages:[{role:"user",content:prompt}]})});
-      const d = await res.json();
-      const parsed = JSON.parse((d.content?.[0]?.text||"{}").replace(/```json|```/g,"").trim());
-      setAiSuggestions(parsed);
-    } catch { setAiSuggestions({analisi:"Errore nell'analisi. Riprova.",rimuovi:[],aggiungi_fisse:[],aggiungi_variabili:[],modifica:[]}); }
-    finally { setAiLoading(false); }
-  };
-
-  const applyAI = () => {
-    if(!aiSuggestions) return;
-    let updated = [...quests];
-    if(aiSuggestions.rimuovi?.length) updated = updated.filter(q=>!aiSuggestions.rimuovi.includes(q.text));
-    if(aiSuggestions.modifica?.length) updated = updated.map(q=>{const m=aiSuggestions.modifica.find(x=>x.da===q.text);return m?{...q,text:m.a}:q;});
-    if(aiSuggestions.aggiungi_fisse?.length) updated = [...updated,...aiSuggestions.aggiungi_fisse.map(t=>({id:uid(),text:t,done:false,fixed:true}))];
-    if(aiSuggestions.aggiungi_variabili?.length) updated = [...updated,...aiSuggestions.aggiungi_variabili.map(t=>({id:uid(),text:t,done:false,fixed:false}))];
-    setQuests(updated); setAiSuggestions(null); setShowAI(false); setResoconto("");
-  };
-
-  const QRow = ({q, canDel}) => (
-    <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:C.bg,border:`1px solid ${q.done?C.success+"55":C.border}`,borderRadius:6,transition:"border-color .2s"}}>
-      <button onClick={()=>toggle(q.id)} style={{width:17,height:17,borderRadius:3,border:`1px solid ${q.done?C.success:C.borderHi}`,background:q.done?C.success:"transparent",cursor:"pointer",flexShrink:0,fontSize:16,color:C.bg,display:"flex",alignItems:"center",justifyContent:"center",transition:"all .2s"}}>
-        {q.done&&"✓"}
-      </button>
-      <span style={{flex:1,fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:q.done?C.textDim:C.text,textDecoration:q.done?"line-through":"none",lineHeight:1.4}}>{q.text}</span>
-      {!q.done && <button onClick={()=>setPenalty(q)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:3,color:C.danger,cursor:"pointer",fontSize:15,fontFamily:"'Rajdhani',sans-serif",padding:"2px 6px",opacity:.8}}>FAIL</button>}
-      {canDel && <button onClick={()=>{setQuests(prev=>prev.filter(x=>x.id!==q.id));deleteItem('quests',q.id);}} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:15,lineHeight:1,padding:"0 2px"}}>×</button>}
-    </div>
-  );
-
-  return (
-    <div className="fi">
-      <Section title="Daily Quests" action={
-        <Row gap={6}>
-          {pct===100 && <Chip color={C.success} borderColor={C.success}>ALL CLEAR ✦</Chip>}
-          <Btn size="sm" variant="ghost" onClick={async()=>{const d=await DB.pullAll();if(d?.quests){const today=todayStr();setQuests(d.quests.filter(q=>!q.done||q.fixed));} }} style={{fontSize:13}}>🔄</Btn>
-          <Btn size="sm" variant="gold" onClick={()=>setShowAI(!showAI)}>⚡ AI Quest</Btn>
-        </Row>
-      }>
-        <Card glow style={{marginBottom:16}}>
-          <Row style={{justifyContent:"space-between",marginBottom:8}}>
-            <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,letterSpacing:"0.15em",textTransform:"uppercase"}}>Progress</span>
-            <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:pct===100?C.success:pct>50?C.gold:C.danger}}>{done}/{quests.length} — {pct}%</span>
-          </Row>
-          <ProgressBar pct={pct} color={pct===100?C.success:pct>50?C.gold:C.danger} height={6}/>
-        </Card>
-
-        {showAI && (
-          <Card style={{marginBottom:16,borderColor:C.gold+"55",background:`${C.goldDim}88`}}>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.gold,letterSpacing:"0.15em",textTransform:"uppercase",marginBottom:10}}>⚡ The System — Analisi Quest</div>
-            {todayMood && (
-              <div style={{background:C.bg,borderRadius:4,padding:"6px 10px",marginBottom:10,fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim}}>
-                Umore letto: {todayMood.emoji||"—"} {todayMood.note?`"${todayMood.note.slice(0,50)}..."`:""} 
-              </div>
-            )}
-            <Label>Resoconto libero (opzionale)</Label>
-            <Textarea value={resoconto} onChange={e=>setResoconto(e.target.value)} placeholder="Com'è andata? Hai procrastinato? Cosa ti ha bloccato? Sei stato in forma? Scrivi quello che vuoi..." style={{minHeight:70,marginBottom:10}}/>
-            <Btn variant="gold" style={{width:"100%",justifyContent:"center",opacity:aiLoading?.6:1}} onClick={askAI} disabled={aiLoading}>
-              {aiLoading?"[ Analisi in corso... ]":"[ ANALIZZA E SUGGERISCI ]"}
-            </Btn>
-            {aiSuggestions && (
-              <div style={{marginTop:14}}>
-                <div style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:5,padding:12,marginBottom:12}}>
-                  <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.gold,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:6}}>Analisi</div>
-                  <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,lineHeight:1.6}}>{aiSuggestions.analisi}</div>
-                </div>
-                {aiSuggestions.rimuovi?.length>0 && (
-                  <div style={{marginBottom:7}}>
-                    <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.danger,letterSpacing:"0.1em",marginBottom:5}}>— DA RIMUOVERE</div>
-                    {aiSuggestions.rimuovi.map((t,i)=><div key={i} style={{fontFamily:"'Share Tech Mono',monospace",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,padding:"4px 8px",background:C.dangerDim,borderRadius:3,marginBottom:3}}>{t}</div>)}
-                  </div>
-                )}
-                {aiSuggestions.modifica?.length>0 && (
-                  <div style={{marginBottom:7}}>
-                    <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.orange,letterSpacing:"0.1em",marginBottom:5}}>~ DA MODIFICARE</div>
-                    {aiSuggestions.modifica.map((m,i)=><div key={i} style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim,padding:"4px 8px",background:C.bg,border:`1px solid ${C.border}`,borderRadius:3,marginBottom:3}}>"{m.da}" → "{m.a}"</div>)}
-                  </div>
-                )}
-                {(aiSuggestions.aggiungi_fisse?.length>0||aiSuggestions.aggiungi_variabili?.length>0) && (
-                  <div style={{marginBottom:12}}>
-                    <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.success,letterSpacing:"0.1em",marginBottom:5}}>+ DA AGGIUNGERE</div>
-                    {[...(aiSuggestions.aggiungi_fisse||[]).map(t=>({t,f:true})),...(aiSuggestions.aggiungi_variabili||[]).map(t=>({t,f:false}))].map(({t,f},i)=>(
-                      <div key={i} style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.text,padding:"4px 8px",background:C.successDim,borderRadius:3,marginBottom:3}}>
-                        {t} <span style={{color:C.textMuted,fontSize:7}}>{f?"[fixed]":"[oggi]"}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <Row gap={8}>
-                  <Btn variant="ghost" size="sm" style={{flex:1,justifyContent:"center"}} onClick={()=>setAiSuggestions(null)}>Annulla</Btn>
-                  <Btn variant="gold" size="sm" style={{flex:2,justifyContent:"center"}} onClick={applyAI}>[ APPLICA ]</Btn>
-                </Row>
-              </div>
-            )}
-          </Card>
-        )}
-
-        <div style={{marginBottom:20}}>
-          <Row style={{justifyContent:"space-between",marginBottom:10}}>
-            <Label>🔒 Fixed</Label>
-            <Btn variant="ghost" size="sm" onClick={()=>setEditFixed(!editFixed)}>{editFixed?"DONE":"MANAGE"}</Btn>
-          </Row>
-          <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            {fixed.map(q=><QRow key={q.id} q={q} canDel={editFixed}/>)}
-          </div>
-          {editFixed && (
-            <Row gap={6} style={{marginTop:8}}>
-              <Input style={{marginBottom:0,flex:1,fontSize:11}} value={fixedDraft} onChange={e=>setFixedDraft(e.target.value)} placeholder="New fixed quest..." onKeyDown={e=>e.key==="Enter"&&addF()}/>
-              <Btn size="sm" onClick={addF}>+</Btn>
-            </Row>
-          )}
-        </div>
-        <div>
-          <Label style={{marginBottom:10}}>📌 Variable</Label>
-          <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            {variable.map(q=><QRow key={q.id} q={q} canDel={true}/>)}
-          </div>
-          <Row gap={6} style={{marginTop:8}}>
-            <Input style={{marginBottom:0,flex:1,fontSize:11}} value={newText} onChange={e=>setNewText(e.target.value)} placeholder="Add today's quest..." onKeyDown={e=>e.key==="Enter"&&addV()}/>
-            <Btn size="sm" onClick={addV}>+</Btn>
-          </Row>
-        </div>
-      </Section>
-      {penalty && <PenaltyModal quest={penalty} failedQuests={quests.filter(q=>!q.done)} anthropicKey={anthropicKey} onClose={()=>setPenalty(null)}/>}
-    </div>
   );
 };
 
@@ -1023,7 +535,7 @@ const ClientsView = ({clients, setClients}) => {
   return (
     <div className="fi">
       <Section title="Clienti" action={<Btn size="sm" onClick={()=>open(null)}>+ Nuovo</Btn>}>
-        {clients.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"24px 0",textAlign:"center"}}>// Nessun cliente ancora.</div>}
+        {clients.length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"24px 0",textAlign:"center"}}>// Nessun cliente ancora.</div>}
         {/* Search */}
         <Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cerca cliente..." style={{marginBottom:10}}/>
         <div style={{display:"flex",flexDirection:"column",gap:8}}>
@@ -1032,27 +544,27 @@ const ClientsView = ({clients, setClients}) => {
               <Row style={{alignItems:"flex-start",justifyContent:"space-between"}}>
                 <div style={{flex:1,minWidth:0}}>
                   <Row gap={8} style={{marginBottom:5,flexWrap:"wrap"}}>
-                    <span style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,color:C.text,fontSize:14}}>{c.name}</span>
+                    <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,color:C.text,fontSize:14}}>{c.name}</span>
                     <Chip color={typeColor[c.type]||C.textDim} borderColor={typeColor[c.type]||C.border}>{c.type||"spot"}</Chip>
                     <Chip color={sc[c.stage]||C.textDim} borderColor={sc[c.stage]||C.border}>{c.stage}</Chip>
                   </Row>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,marginBottom:4}}>{c.contact} · {c.sector}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,marginBottom:4}}>{c.contact} · {c.sector}</div>
                   {(c.monthly_fee||c.monthlyFee) && parseFloat(c.monthly_fee||c.monthlyFee)>0 && (
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.accent}}>{fmtEur(c.monthly_fee||c.monthlyFee)}<span style={{fontSize:15,color:C.textDim}}>/mese</span></div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.accent}}>{fmtEur(c.monthly_fee||c.monthlyFee)}<span style={{fontSize:15,color:C.textDim}}>/mese</span></div>
                   )}
                   {c.installments?.length>0 && (
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.gold}}>{c.installments.length} rata{c.installments.length>1?"e":""} — tot. {fmtEur(c.installments.reduce((s,i)=>s+(parseFloat(i.amount)||0),0))}</div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.gold}}>{c.installments.length} rata{c.installments.length>1?"e":""} — tot. {fmtEur(c.installments.reduce((s,i)=>s+(parseFloat(i.amount)||0),0))}</div>
                   )}
-                  {c.notes && <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.textMuted,marginTop:3,fontStyle:"italic"}}>{c.notes}</div>}
+                  {c.notes && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginTop:3,fontStyle:"italic"}}>{c.notes}</div>}
                   {/* Activity log preview */}
                   {(c.activityLog||[]).length>0 && (
-                    <div style={{marginTop:6,borderTop:`1px solid ${C.border}`,paddingTop:6}}>
-                      <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginBottom:3}}>Ultimo contatto: {(c.activityLog||[]).slice(-1)[0]?.date} — {(c.activityLog||[]).slice(-1)[0]?.text}</div>
+                    <div style={{marginTop:6,borderTop:`1px dashed ${C.border}`,paddingTop:6}}>
+                      <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginBottom:3}}>Ultimo contatto: {(c.activityLog||[]).slice(-1)[0]?.date} — {(c.activityLog||[]).slice(-1)[0]?.text}</div>
                     </div>
                   )}
                 </div>
                 <Row gap={5} style={{flexShrink:0}}>
-                  <button onClick={()=>setLogClient(c)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:4,color:C.textDim,cursor:"pointer",padding:"3px 7px",fontSize:15,fontFamily:"'Rajdhani',sans-serif"}}>Log</button>
+                  <button onClick={()=>setLogClient(c)} style={{background:"none",border:`1px dashed ${C.border}`,borderRadius:4,color:C.textDim,cursor:"pointer",padding:"3px 7px",fontSize:15,fontFamily:"'Inter',system-ui,sans-serif"}}>Log</button>
                   <Btn variant="ghost" size="sm" onClick={()=>open(c)}>Edit</Btn>
                   <Btn variant="danger" size="sm" onClick={()=>{setClients(prev=>prev.filter(x=>x.id!==c.id));deleteItem('clients',c.id);}}>Del</Btn>
                 </Row>
@@ -1065,11 +577,11 @@ const ClientsView = ({clients, setClients}) => {
       {logClient && (
         <Modal title={`Log attività — ${logClient.name}`} onClose={()=>setLogClient(null)}>
           <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:12,maxHeight:180,overflowY:"auto"}}>
-            {(logClient.activityLog||[]).length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted}}>// Nessuna attività registrata.</div>}
+            {(logClient.activityLog||[]).length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted}}>// Nessuna attività registrata.</div>}
             {[...(clients.find(c=>c.id===logClient.id)?.activityLog||[])].reverse().map(a=>(
-              <div key={a.id} style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:5,padding:"7px 10px"}}>
-                <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginBottom:2}}>{a.date}</div>
-                <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text}}>{a.text}</div>
+              <div key={a.id} style={{background:C.bg,border:`1px dashed ${C.border}`,borderRadius:5,padding:"7px 10px"}}>
+                <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginBottom:2}}>{a.date}</div>
+                <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.text}}>{a.text}</div>
               </div>
             ))}
           </div>
@@ -1093,19 +605,19 @@ const ClientsView = ({clients, setClients}) => {
           </Grid>
 
           {/* Canone mensile opzionale */}
-          <div style={{background:C.accentDim,border:`1px solid ${C.borderHi}`,borderRadius:7,padding:12,marginBottom:12}}>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:14,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:8,fontWeight:700}}>🔄 Canone mensile (opzionale)</div>
+          <div style={{background:C.accentDim,border:`1px dashed ${C.borderHi}`,borderRadius:7,padding:12,marginBottom:12}}>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:8,fontWeight:700}}>🔄 Canone mensile (opzionale)</div>
             <Input type="number" value={form.monthlyFee||""} onChange={e=>setForm({...form,monthlyFee:e.target.value})} placeholder="Lascia vuoto se non c'è canone fisso" style={{marginBottom:0}}/>
           </div>
 
           {/* Rate/scadenze opzionali */}
           <div style={{background:`${C.gold}08`,border:`1px solid ${C.gold}33`,borderRadius:7,padding:12,marginBottom:12}}>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:14,color:C.gold,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:8,fontWeight:700}}>⚡ Rate / Scadenze (opzionale)</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:C.gold,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:8,fontWeight:700}}>⚡ Rate / Scadenze (opzionale)</div>
             {form.installments.map((inst,i)=>(
-              <Row key={inst.id} gap={6} style={{marginBottom:6,background:C.bg,border:`1px solid ${C.border}`,borderRadius:5,padding:"7px 10px"}}>
+              <Row key={inst.id} gap={6} style={{marginBottom:6,background:C.bg,border:`1px dashed ${C.border}`,borderRadius:5,padding:"7px 10px"}}>
                 <div style={{flex:1}}>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.gold}}>{fmtEur(inst.amount)}</div>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim}}>{inst.dueDate} {inst.label?`— ${inst.label}`:""}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.gold}}>{fmtEur(inst.amount)}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textDim}}>{inst.dueDate} {inst.label?`— ${inst.label}`:""}</div>
                 </div>
                 <button onClick={()=>setForm({...form,installments:form.installments.filter(x=>x.id!==inst.id)})} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:16}}>×</button>
               </Row>
@@ -1181,13 +693,13 @@ const FinanceView = ({clients, payments, setPayments}) => {
   const PayRow = ({label, name, amount, paid, onMark, onUnmark}) => (
     <div style={{background:paid?`${C.success}0a`:C.panel,border:`1px solid ${paid?C.success+"55":C.border}`,borderRadius:8,padding:"12px 14px",display:"flex",alignItems:"center",gap:10,transition:"all .3s",marginBottom:7}}>
       <div style={{flex:1,minWidth:0}}>
-        <div style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,color:paid?C.success:C.text,fontSize:16}}>{name}</div>
-        <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim}}>{label}</div>
+        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,color:paid?C.success:C.text,fontSize:16}}>{name}</div>
+        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim}}>{label}</div>
       </div>
-      <div style={{fontFamily:"'Cinzel',serif",fontSize:17,color:paid?C.success:C.gold,fontWeight:700,flexShrink:0}}>{fmtEur(amount)}</div>
+      <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:17,color:paid?C.success:C.gold,fontWeight:700,flexShrink:0}}>{fmtEur(amount)}</div>
       {!paid
-        ? <button onClick={onMark} style={{background:`${C.success}15`,border:`1px solid ${C.success}`,borderRadius:5,color:C.success,cursor:"pointer",padding:"7px 12px",fontFamily:"'Rajdhani',sans-serif",fontSize:14,fontWeight:700,flexShrink:0}}>✓ Ricevuto</button>
-        : <button onClick={onUnmark} style={{background:"none",border:`1px solid ${C.success}44`,borderRadius:4,color:C.success,cursor:"pointer",padding:"5px 10px",fontFamily:"'Rajdhani',sans-serif",fontSize:12,flexShrink:0}}>✓ Annulla</button>
+        ? <button onClick={onMark} style={{background:`${C.success}15`,border:`1px solid ${C.success}`,borderRadius:5,color:C.success,cursor:"pointer",padding:"7px 12px",fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,fontWeight:700,flexShrink:0}}>✓ Ricevuto</button>
+        : <button onClick={onUnmark} style={{background:"none",border:`1px solid ${C.success}44`,borderRadius:4,color:C.success,cursor:"pointer",padding:"5px 10px",fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,flexShrink:0}}>✓ Annulla</button>
       }
     </div>
   );
@@ -1198,18 +710,18 @@ const FinanceView = ({clients, payments, setPayments}) => {
       <Section title="Finanze" action={<Btn size="sm" variant="gold" onClick={()=>setManualModal(true)}>+ Extra</Btn>}>
         <Card glow color={forfPct>80?C.danger:C.gold} style={{marginBottom:14}}>
           <Grid cols={3} gap={10} style={{marginBottom:10}}>
-            <div><Label>Incassato {thisYear}</Label><div style={{fontFamily:"'Cinzel',serif",fontSize:20,color:C.gold,lineHeight:1}}>{fmtEur(yearTotal)}</div></div>
-            <div><Label>{monthName}</Label><div style={{fontFamily:"'Cinzel',serif",fontSize:20,color:monthPaidTotal===monthExpTotal&&monthExpTotal>0?C.success:C.accent,lineHeight:1}}>{fmtEur(monthPaidTotal)}<span style={{fontSize:12,color:C.textDim}}>/{fmtEur(monthExpTotal)}</span></div></div>
-            <div><Label>Forfettario</Label><div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:forfPct>80?C.danger:forfPct>60?C.gold:C.success}}>{forfPct}%</div></div>
+            <div><Label>Incassato {thisYear}</Label><div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:20,color:C.gold,lineHeight:1}}>{fmtEur(yearTotal)}</div></div>
+            <div><Label>{monthName}</Label><div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:20,color:monthPaidTotal===monthExpTotal&&monthExpTotal>0?C.success:C.accent,lineHeight:1}}>{fmtEur(monthPaidTotal)}<span style={{fontSize:12,color:C.textDim}}>/{fmtEur(monthExpTotal)}</span></div></div>
+            <div><Label>Forfettario</Label><div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:forfPct>80?C.danger:forfPct>60?C.gold:C.success}}>{forfPct}%</div></div>
           </Grid>
           <ProgressBar pct={forfPct} color={forfPct>80?C.danger:C.gold} height={5}/>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textMuted,marginTop:5}}>rimangono {fmtEur(FORFETTARIO_CAP-yearTotal)}</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textMuted,marginTop:5}}>rimangono {fmtEur(FORFETTARIO_CAP-yearTotal)}</div>
         </Card>
 
         {/* Ricorrenti questo mese */}
         {recurringClients.length>0 && (
           <div style={{marginBottom:20}}>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:14,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>🔄 Ricorrenti — {monthName}</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:14,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>🔄 Ricorrenti — {monthName}</div>
             {recurringClients.map(c=>(
               <PayRow key={c.id}
                 label={`Canone mensile`}
@@ -1226,7 +738,7 @@ const FinanceView = ({clients, payments, setPayments}) => {
         {/* Rate spot in scadenza */}
         {spotClients.some(c=>c.installments?.some(i=>!isInstPaid(c.id,i.id))) && (
           <div style={{marginBottom:20}}>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:14,color:C.gold,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>⚡ Rate</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:14,color:C.gold,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>⚡ Rate</div>
             {spotClients.map(c=>c.installments?.filter(i=>!isInstPaid(c.id,i.id)).map(inst=>(
               <PayRow key={inst.id}
                 label={`${inst.label||"Rata"} · scad. ${inst.dueDate}`}
@@ -1241,22 +753,22 @@ const FinanceView = ({clients, payments, setPayments}) => {
         )}
 
         {recurringClients.length===0 && spotClients.length===0 && (
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textMuted,padding:"12px 0",textAlign:"center"}}>// Nessun cliente con pagamenti. Aggiungili in Clienti.</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textMuted,padding:"12px 0",textAlign:"center"}}>// Nessun cliente con pagamenti. Aggiungili in Clienti.</div>
         )}
 
         {/* Storico anno */}
         {yearPayments.length>0 && (
           <div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:12,color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:8}}>Storico {thisYear}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:8}}>Storico {thisYear}</div>
             <div style={{display:"flex",flexDirection:"column",gap:6}}>
               {[...yearPayments].sort((a,b)=>b.date?.localeCompare(a.date||"")).map(p=>(
                 <Row key={p.id} style={{background:`${C.success}08`,border:`1px solid ${C.success}22`,borderRadius:6,padding:"9px 12px",justifyContent:"space-between"}}>
                   <div style={{flex:1,minWidth:0}}>
-                    <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:14,color:C.text,fontWeight:600}}>{clients.find(c=>c.id===p.clientId)?.name||"Entrata"}</div>
-                    {p.note&&!p.note.startsWith("canone-")&&<div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textDim}}>{p.note}</div>}
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted}}>{p.date}</div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:C.text,fontWeight:600}}>{clients.find(c=>c.id===p.clientId)?.name||"Entrata"}</div>
+                    {p.note&&!p.note.startsWith("canone-")&&<div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textDim}}>{p.note}</div>}
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted}}>{p.date}</div>
                   </div>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:14,color:C.success,flexShrink:0,marginRight:8}}>{fmtEur(p.amount)}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:C.success,flexShrink:0,marginRight:8}}>{fmtEur(p.amount)}</div>
                   <button onClick={()=>{setPayments(prev=>prev.filter(x=>x.id!==p.id));deleteItem('payments',p.id);}} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:15}}>×</button>
                 </Row>
               ))}
@@ -1308,13 +820,13 @@ const LeadsView = ({leads, setLeads, apiKeys={}, onNeedKey=()=>{}}) => {
     <div className="fi">
       {subtab==="pipeline" && (
         <Section title="Pipeline" action={<Btn size="sm" onClick={()=>open(null)}>+ New</Btn>}>
-          {leads.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// Pipeline vuota. Inizia la caccia.</div>}
+          {leads.length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// Pipeline vuota. Inizia la caccia.</div>}
           {LEAD_STAGES.map(stage=>grouped[stage].length>0&&(
             <div key={stage} style={{marginBottom:18}}>
               <Row gap={7} style={{marginBottom:7}}>
                 <Dot color={sc[stage]}/>
-                <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:sc[stage],letterSpacing:"0.15em",textTransform:"uppercase"}}>{stage}</span>
-                <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted}}>({grouped[stage].length})</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:sc[stage],letterSpacing:"0.15em",textTransform:"uppercase"}}>{stage}</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textMuted}}>({grouped[stage].length})</span>
               </Row>
               <div style={{display:"flex",flexDirection:"column",gap:6}}>
                 {grouped[stage].map(l=>(
@@ -1322,16 +834,16 @@ const LeadsView = ({leads, setLeads, apiKeys={}, onNeedKey=()=>{}}) => {
                     <Row style={{alignItems:"flex-start",justifyContent:"space-between"}}>
                       <div style={{flex:1,minWidth:0}}>
                         <Row gap={8} style={{marginBottom:4,flexWrap:"wrap"}}>
-                          <span style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,color:C.text,fontSize:"clamp(13px,1.2vw,17px)"}}>{l.name}</span>
+                          <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,color:C.text,fontSize:"clamp(13px,1.2vw,17px)"}}>{l.name}</span>
                           {l.contacted && <Chip color={C.success} borderColor={C.success}>Contattato</Chip>}
                         </Row>
-                        <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim}}>{l.contact} · {l.sector}</div>
-                        {l.website && <a href={l.website} target="_blank" rel="noopener noreferrer" style={{display:"block",fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.accent,marginTop:4,wordBreak:"break-all",textDecoration:"none"}}>🌐 {l.website}</a>}
-                        {l.source && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginTop:2}}>src: {l.source}</div>}
-                        {l.notes && <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.textMuted,marginTop:3,fontStyle:"italic"}}>{l.notes}</div>}
+                        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim}}>{l.contact} · {l.sector}</div>
+                        {l.website && <a href={l.website} target="_blank" rel="noopener noreferrer" style={{display:"block",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.accent,marginTop:4,wordBreak:"break-all",textDecoration:"none"}}>🌐 {l.website}</a>}
+                        {l.source && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginTop:2}}>src: {l.source}</div>}
+                        {l.notes && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginTop:3,fontStyle:"italic"}}>{l.notes}</div>}
                       </div>
                       <Row gap={5} style={{flexShrink:0}}>
-                        <button onClick={()=>setLeads(prev=>prev.map(x=>x.id===l.id?{...x,contacted:!x.contacted}:x))} style={{background:l.contacted?C.successDim:"transparent",border:`1px solid ${l.contacted?C.success:C.border}`,borderRadius:4,color:l.contacted?C.success:C.textDim,cursor:"pointer",padding:"3px 7px",fontSize:15,fontFamily:"'Rajdhani',sans-serif",transition:"all .2s"}}>{l.contacted?"✓":"Contatta"}</button>
+                        <button onClick={()=>setLeads(prev=>prev.map(x=>x.id===l.id?{...x,contacted:!x.contacted}:x))} style={{background:l.contacted?C.successDim:"transparent",border:`1px solid ${l.contacted?C.success:C.border}`,borderRadius:4,color:l.contacted?C.success:C.textDim,cursor:"pointer",padding:"3px 7px",fontSize:15,fontFamily:"'Inter',system-ui,sans-serif",transition:"all .2s"}}>{l.contacted?"✓":"Contatta"}</button>
                         <Btn variant="ghost" size="sm" onClick={()=>open(l)}>Edit</Btn>
                         <Btn variant="danger" size="sm" onClick={()=>{setLeads(prev=>prev.filter(x=>x.id!==l.id));deleteItem('leads',l.id);}}>Del</Btn>
                       </Row>
@@ -1416,7 +928,7 @@ const GoalsView = ({goals, setGoals}) => {
   return (
     <div className="fi">
       <Section title="Goals" action={<Btn size="sm" onClick={()=>setModal(true)}>+ New Goal</Btn>}>
-        {active.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// No active goals. Set your targets.</div>}
+        {active.length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// No active goals. Set your targets.</div>}
         <div style={{display:"flex",flexDirection:"column",gap:10}}>
           {active.map(g=>{
             const gStart = g.start!==undefined ? g.start : 0;
@@ -1435,14 +947,14 @@ const GoalsView = ({goals, setGoals}) => {
                 <Row style={{justifyContent:"space-between",marginBottom:5}}>
                   <div>
                     <Row gap={7} style={{marginBottom:3}}>
-                      <span style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,color:C.text,fontSize:"clamp(13px,1.2vw,17px)"}}>{g.title}</span>
+                      <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,color:C.text,fontSize:"clamp(13px,1.2vw,17px)"}}>{g.title}</span>
                       <Chip color={col} borderColor={col}>{g.category}</Chip>
                     </Row>
-                    {g.deadline && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted}}>deadline: {g.deadline}</div>}
+                    {g.deadline && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textMuted}}>deadline: {g.deadline}</div>}
                   </div>
                   <div style={{textAlign:"right"}}>
-                    <div style={{fontFamily:"'Cinzel',serif",fontSize:18,color:col,fontWeight:700}}>{pct}%</div>
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted}}>{g.current}/{g.target} {g.unit}</div>
+                    <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:18,color:col,fontWeight:700}}>{pct}%</div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted}}>{g.current}/{g.target} {g.unit}</div>
                   </div>
                 </Row>
                 <ProgressBar pct={pct} color={col} height={6} style={{marginBottom:10}}/>
@@ -1454,7 +966,7 @@ const GoalsView = ({goals, setGoals}) => {
                     value={g.current||0}
                     onChange={e=>updateCurrent(g.id,e.target.value)}
                     style={{flex:1,accentColor:col,cursor:"pointer",height:6}}/>
-                  <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:14,color:col,minWidth:60,textAlign:"right"}}>{g.current||0}/{g.target}</span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:col,minWidth:60,textAlign:"right"}}>{g.current||0}/{g.target}</span>
                   <Btn variant="danger" size="sm" onClick={()=>{setGoals(prev=>prev.filter(x=>x.id!==g.id));deleteItem('goals',g.id);}}>×</Btn>
                 </Row>
               </Card>
@@ -1469,9 +981,9 @@ const GoalsView = ({goals, setGoals}) => {
               {completed.map(g=>(
                 <Card key={g.id} style={{borderColor:C.success+"33"}}>
                   <Row style={{justifyContent:"space-between"}}>
-                    <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.textDim,textDecoration:"line-through"}}>{g.title}</span>
+                    <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,textDecoration:"line-through"}}>{g.title}</span>
                     <Row gap={6}>
-                      <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.success}}>✓ Done</span>
+                      <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.success}}>✓ Done</span>
                       <button onClick={()=>{setGoals(prev=>prev.filter(x=>x.id!==g.id));deleteItem('goals',g.id);}} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:14}}>×</button>
                     </Row>
                   </Row>
@@ -1488,7 +1000,7 @@ const GoalsView = ({goals, setGoals}) => {
           <Label>Categoria</Label>
           <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>
             {cats.map(c=>(
-              <button key={c} onClick={()=>setForm({...form,category:c})} style={{background:form.category===c?`${catColor[c]}22`:"transparent",border:`1px solid ${form.category===c?catColor[c]:C.border}`,borderRadius:4,color:form.category===c?catColor[c]:C.textDim,padding:"5px 10px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:16,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+              <button key={c} onClick={()=>setForm({...form,category:c})} style={{background:form.category===c?`${catColor[c]}22`:"transparent",border:`1px solid ${form.category===c?catColor[c]:C.border}`,borderRadius:4,color:form.category===c?catColor[c]:C.textDim,padding:"5px 10px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,letterSpacing:"0.1em",textTransform:"uppercase"}}>
                 {c}
               </button>
             ))}
@@ -1499,7 +1011,7 @@ const GoalsView = ({goals, setGoals}) => {
           </Grid>
           <Label>Valore attuale</Label><Input type="number" value={form.current} onChange={e=>setForm({...form,current:e.target.value})} placeholder="Da dove parti?"/>
           {form.current!==""&&form.target!==""&&!isNaN(parseFloat(form.current))&&!isNaN(parseFloat(form.target))&&(
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:parseFloat(form.current)>parseFloat(form.target)?C.orange:C.success,marginTop:-4,marginBottom:8}}>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:parseFloat(form.current)>parseFloat(form.target)?C.orange:C.success,marginTop:-4,marginBottom:8}}>
               {parseFloat(form.current)>parseFloat(form.target)?`↓ Obiettivo in calo (da ${form.current} a ${form.target})`:`↑ Obiettivo in crescita (da ${form.current} a ${form.target})`}
             </div>
           )}
@@ -1526,7 +1038,7 @@ const TasksView = ({tasks, setTasks, anthropicKey, onNeedKey, clients=[]}) => {
     if(!input.trim()) return;
     if(!anthropicKey) {
       // Add as plain task without AI
-      const nt={id:uid(), text:input.trim(), done:false, xp:15, created_at:todayStr()}; setTasks(prev=>[...prev,nt]); pushItem("tasks",nt);
+      const nt={id:uid(), text:input.trim(), done:false, created_at:todayStr()}; setTasks(prev=>[...prev,nt]); pushItem("tasks",nt);
       setInput("");
       return;
     }
@@ -1538,15 +1050,15 @@ const TasksView = ({tasks, setTasks, anthropicKey, onNeedKey, clients=[]}) => {
 "${raw}"
 
 Estrai i task e rispondi SOLO con JSON:
-{"tasks":[{"text":"testo chiaro e actionable del task","xp":10}]}
-XP da 5 a 25 in base alla difficoltà/importanza. Max 5 task. Niente altro oltre al JSON.`}]})});
+{"tasks":[{"text":"testo chiaro e actionable del task"}]}
+Max 5 task. Niente altro oltre al JSON.`}]})});
       const d = await res.json();
       const p = JSON.parse((d.content?.[0]?.text||"{}").replace(/\`\`\`json|\`\`\`/g,"").trim());
-      const newTasks = (p.tasks||[{text:raw,xp:15}]).map(t=>({id:uid(),text:t.text,xp:t.xp||15,done:false,created_at:todayStr(),client_id:taskClientId||null}));
+      const newTasks = (p.tasks||[{text:raw}]).map(t=>({id:uid(),text:t.text,done:false,created_at:todayStr(),client_id:taskClientId||null}));
       setTasks(prev=>[...prev,...newTasks]);
       newTasks.forEach(t=>pushItem("tasks",t));
     } catch {
-      const newT = {id:uid(),text:raw,done:false,xp:15,created_at:todayStr(),client_id:taskClientId||null};
+      const newT = {id:uid(),text:raw,done:false,created_at:todayStr(),client_id:taskClientId||null};
       setTasks(prev=>[...prev,newT]);
       pushItem("tasks",newT);
     } finally { setLoading(false); }
@@ -1567,13 +1079,11 @@ XP da 5 a 25 in base alla difficoltà/importanza. Max 5 task. Niente altro oltre
   const todo = tasks.filter(t=>!t.done);
   const done = tasks.filter(t=>t.done);
   const shown = filter==="todo"?todo:filter==="done"?done:tasks;
-  const totalXP = done.reduce((s,t)=>s+(t.xp||15),0);
 
   return (
     <div className="fi">
       <Section title="Task" action={
         <Row gap={6}>
-          <Chip color={C.purple} borderColor={C.purple}>+{totalXP} XP</Chip>
           <Btn size="sm" variant="ghost" onClick={async()=>{const d=await DB.pullAll();if(d?.tasks)setTasks(d.tasks);}} style={{fontSize:13}}>🔄</Btn>
         </Row>
       }>
@@ -1595,14 +1105,14 @@ XP da 5 a 25 in base alla difficoltà/importanza. Max 5 task. Niente altro oltre
         {/* Filter tabs */}
         <Row gap={6} style={{marginBottom:12}}>
           {[["todo","Da fare",todo.length],["done","Fatti",done.length],["all","Tutti",tasks.length]].map(([k,l,n])=>(
-            <button key={k} onClick={()=>setFilter(k)} style={{background:filter===k?`${C.purple}22`:"transparent",border:`1px solid ${filter===k?C.purple:C.border}`,borderRadius:4,color:filter===k?C.purple:C.textDim,padding:"5px 12px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:16,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+            <button key={k} onClick={()=>setFilter(k)} style={{background:filter===k?`${C.purple}22`:"transparent",border:`1px solid ${filter===k?C.purple:C.border}`,borderRadius:4,color:filter===k?C.purple:C.textDim,padding:"5px 12px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,letterSpacing:"0.1em",textTransform:"uppercase"}}>
               {l} {n>0&&<span style={{opacity:.7}}>({n})</span>}
             </button>
           ))}
         </Row>
 
         {shown.length===0 && (
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"16px 0",textAlign:"center"}}>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"16px 0",textAlign:"center"}}>
             {filter==="todo"?"// Nessun task da fare. Ottimo.":"// Nessun task qui."}
           </div>
         )}
@@ -1613,8 +1123,7 @@ XP da 5 a 25 in base alla difficoltà/importanza. Max 5 task. Niente altro oltre
               <button onClick={()=>toggle(t.id)} style={{width:17,height:17,borderRadius:3,border:`1px solid ${t.done?C.purple:C.borderHi}`,background:t.done?C.purple:"transparent",cursor:"pointer",flexShrink:0,fontSize:16,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",transition:"all .2s"}}>
                 {t.done&&"✓"}
               </button>
-              <div style={{flex:1,minWidth:0}}><span style={{display:"block",wordBreak:"break-word",fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:t.done?C.textDim:C.text,textDecoration:t.done?"line-through":"none",lineHeight:1.4}}>{t.text}</span><DueBadge iso={t.due_at} done={t.done}/></div>
-              <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:t.done?C.purple:C.textMuted,flexShrink:0}}>+{t.xp||15}xp</span>
+              <div style={{flex:1,minWidth:0}}><span style={{display:"block",wordBreak:"break-word",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:t.done?C.textDim:C.text,textDecoration:t.done?"line-through":"none",lineHeight:1.4}}>{t.text}</span><DueBadge iso={t.due_at} done={t.done}/></div>
               <button onClick={()=>del(t.id)} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 2px",flexShrink:0}}>×</button>
             </div>
           ))}
@@ -1649,22 +1158,22 @@ const NotesView = ({notes, setNotes}) => {
           <Btn style={{width:"100%",justifyContent:"center"}} onClick={add}>[ SALVA NOTA ]</Btn>
         </Card>
         <Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cerca nelle note..." style={{marginBottom:12}}/>
-        {sorted.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// No notes yet.</div>}
+        {sorted.length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// No notes yet.</div>}
         <div style={{display:"flex",flexDirection:"column",gap:7}}>
           {sorted.map(n=>(
             <Card key={n.id} style={{borderColor:pinned[n.id]?C.gold+"66":C.border}}>
               <Row style={{justifyContent:"space-between",marginBottom:6}}>
                 <Row gap={6}>
                   {pinned[n.id] && <span style={{fontSize:10}}>📌</span>}
-                  <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted}}>{n.created_at} {n.time}</span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted}}>{n.created_at} {n.time}</span>
                 </Row>
                 <Row gap={6}>
                   <button onClick={()=>setPinned(p=>({...p,[n.id]:!p[n.id]}))} style={{background:"none",border:"none",cursor:"pointer",fontSize:16,opacity:.7}}>{pinned[n.id]?"📌":"📍"}</button>
-                  <button onClick={()=>{navigator.clipboard.writeText(n.text);}} style={{background:"none",border:"none",color:C.textDim,cursor:"pointer",fontSize:16,fontFamily:"'Rajdhani',sans-serif"}}>COPY</button>
+                  <button onClick={()=>{navigator.clipboard.writeText(n.text);}} style={{background:"none",border:"none",color:C.textDim,cursor:"pointer",fontSize:16,fontFamily:"'Inter',system-ui,sans-serif"}}>COPY</button>
                   <button onClick={()=>{setNotes(prev=>prev.filter(x=>x.id!==n.id));deleteItem('notes',n.id);}} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:15,lineHeight:1}}>×</button>
                 </Row>
               </Row>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,lineHeight:1.6,whiteSpace:"pre-wrap"}}>{n.text}</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.text,lineHeight:1.6,whiteSpace:"pre-wrap"}}>{n.text}</div>
             </Card>
           ))}
         </div>
@@ -1687,10 +1196,10 @@ const WorkoutView = ({workoutLog, setWorkoutLog}) => {
         <Card glow style={{marginBottom:16}}>
           <Label>Oggi — {new Date().toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long"})}</Label>
           <Grid cols={2} gap={8} style={{marginBottom:log.done?12:0}}>
-            <button onClick={()=>upd({done:true})} style={{background:log.done?"#051a08":C.bg,border:`2px solid ${log.done?C.success:C.border}`,borderRadius:7,color:log.done?C.success:C.textDim,padding:"16px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:16,letterSpacing:"0.05em",transition:"all .2s",textAlign:"center"}}>
+            <button onClick={()=>upd({done:true})} style={{background:log.done?"#051a08":C.bg,border:`2px solid ${log.done?C.success:C.border}`,borderRadius:7,color:log.done?C.success:C.textDim,padding:"16px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:16,letterSpacing:"0.05em",transition:"all .2s",textAlign:"center"}}>
               <div style={{fontSize:26,marginBottom:5}}>💪</div>ALLENATO
             </button>
-            <button onClick={()=>upd({done:false,type:"",note:""})} style={{background:log.done===false&&workoutLog[today]!==undefined?"#1a0505":C.bg,border:`2px solid ${log.done===false&&workoutLog[today]!==undefined?C.danger:C.border}`,borderRadius:7,color:log.done===false&&workoutLog[today]!==undefined?C.danger:C.textDim,padding:"16px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:16,letterSpacing:"0.05em",transition:"all .2s",textAlign:"center"}}>
+            <button onClick={()=>upd({done:false,type:"",note:""})} style={{background:log.done===false&&workoutLog[today]!==undefined?"#1a0505":C.bg,border:`2px solid ${log.done===false&&workoutLog[today]!==undefined?C.danger:C.border}`,borderRadius:7,color:log.done===false&&workoutLog[today]!==undefined?C.danger:C.textDim,padding:"16px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:16,letterSpacing:"0.05em",transition:"all .2s",textAlign:"center"}}>
               <div style={{fontSize:26,marginBottom:5}}>🛋️</div>SALTATO
             </button>
           </Grid>
@@ -1707,16 +1216,16 @@ const WorkoutView = ({workoutLog, setWorkoutLog}) => {
 
         <Grid cols={2} gap={8} style={{marginBottom:16}}>
           <Card style={{textAlign:"center",padding:"16px 8px"}}>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:34,color:streak>0?C.success:C.textDim,fontWeight:700,lineHeight:1}} className={streak>0?"rp":""}>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:34,color:streak>0?C.success:C.textDim,fontWeight:700,lineHeight:1}} className={streak>0?"rp":""}>
               {streak}
             </div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginTop:5}}>Streak giorni</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginTop:5}}>Streak giorni</div>
           </Card>
           <Card style={{textAlign:"center",padding:"16px 8px"}}>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:34,color:C.accent,fontWeight:700,lineHeight:1}}>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:34,color:C.accent,fontWeight:700,lineHeight:1}}>
               {last7.filter(x=>x.log?.done).length}
             </div>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginTop:5}}>Su 7 giorni</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,letterSpacing:"0.12em",textTransform:"uppercase",marginTop:5}}>Su 7 giorni</div>
           </Card>
         </Grid>
 
@@ -1725,7 +1234,7 @@ const WorkoutView = ({workoutLog, setWorkoutLog}) => {
           <Row gap={5} style={{justifyContent:"space-between",marginTop:8}}>
             {last7.map(({k,d,log})=>(
               <div key={k} style={{flex:1,textAlign:"center"}}>
-                <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginBottom:6}}>{d.split(" ")[0]}</div>
+                <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginBottom:6}}>{d.split(" ")[0]}</div>
                 <div style={{aspectRatio:"1",borderRadius:5,background:log?.done?C.successDim:log?C.dangerDim:C.bg,border:`1px solid ${log?.done?C.success:log?C.danger:C.border}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14}}>
                   {log?.done?"💪":log?"🛋️":""}
                 </div>
@@ -1782,11 +1291,11 @@ const DietView = ({dietLog, setDietLog}) => {
                 <Row style={{justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
                   <Row gap={10}>
                     <span style={{fontSize:20}}>{meal.icon}</span>
-                    <span style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:16,color:C.text}}>{meal.label}</span>
+                    <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:16,color:C.text}}>{meal.label}</span>
                   </Row>
                   <Row gap={5}>
                     {MEAL_STATUS.map(s=>(
-                      <button key={s.id} onClick={()=>setMeal(meal.id,s.id)} style={{background:status===s.id?s.color+"22":"transparent",border:`1px solid ${status===s.id?s.color:C.border}`,borderRadius:5,color:status===s.id?s.color:C.textDim,padding:"5px 10px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:13,fontWeight:600,transition:"all .2s"}}>
+                      <button key={s.id} onClick={()=>setMeal(meal.id,s.id)} style={{background:status===s.id?s.color+"22":"transparent",border:`1px solid ${status===s.id?s.color:C.border}`,borderRadius:5,color:status===s.id?s.color:C.textDim,padding:"5px 10px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,fontWeight:600,transition:"all .2s"}}>
                         {s.icon}
                       </button>
                     ))}
@@ -1808,8 +1317,8 @@ const DietView = ({dietLog, setDietLog}) => {
               const color = score===null?C.border:score>=80?C.success:score>=50?C.gold:C.danger;
               return (
                 <div key={k} style={{flex:1,textAlign:"center"}}>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textMuted,marginBottom:5}}>{short}</div>
-                  <div style={{aspectRatio:"1",borderRadius:5,background:score===null?C.bg:`${color}22`,border:`1px solid ${color}`,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Share Tech Mono',monospace",fontSize:score===null?12:14,color:score===null?C.textMuted:color,fontWeight:700}}>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textMuted,marginBottom:5}}>{short}</div>
+                  <div style={{aspectRatio:"1",borderRadius:5,background:score===null?C.bg:`${color}22`,border:`1px solid ${color}`,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Inter',system-ui,sans-serif",fontSize:score===null?12:14,color:score===null?C.textMuted:color,fontWeight:700}}>
                     {score===null?"—":`${score}%`}
                   </div>
                 </div>
@@ -1851,12 +1360,12 @@ const MoodView = ({moodLog, setMoodLog}) => {
             {MOOD_METRICS.map(({k,label,icons})=>(
               <div key={k}>
                 <Row style={{justifyContent:"space-between",marginBottom:7}}>
-                  <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>{label}</span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>{label}</span>
                   <span style={{fontSize:18}}>{icons[(log.scores?.[k]||1)-1]}</span>
                 </Row>
                 <Row gap={5}>
                   {[1,2,3,4,5].map(v=>(
-                    <button key={v} onClick={()=>setScore(k,v)} style={{flex:1,background:log.scores?.[k]===v?C.accentDim:C.bg,border:`1px solid ${log.scores?.[k]===v?C.accent:C.border}`,borderRadius:4,color:log.scores?.[k]===v?C.accent:C.textDim,padding:"7px 2px",cursor:"pointer",fontFamily:"'Share Tech Mono',monospace",fontSize:16,transition:"all .2s"}}>
+                    <button key={v} onClick={()=>setScore(k,v)} style={{flex:1,background:log.scores?.[k]===v?C.accentDim:C.bg,border:`1px solid ${log.scores?.[k]===v?C.accent:C.border}`,borderRadius:4,color:log.scores?.[k]===v?C.accent:C.textDim,padding:"7px 2px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,transition:"all .2s"}}>
                       {v}
                     </button>
                   ))}
@@ -1865,9 +1374,9 @@ const MoodView = ({moodLog, setMoodLog}) => {
             ))}
           </div>
           {avg && (
-            <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:C.bg,borderRadius:5,border:`1px solid ${C.border}`,marginTop:14}}>
-              <div style={{fontFamily:"'Cinzel',serif",fontSize:24,color:avg>=4?C.success:avg>=3?C.gold:C.danger,fontWeight:700}}>{avg}</div>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>Media giornaliera</div>
+            <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:C.bg,borderRadius:5,border:`1px dashed ${C.border}`,marginTop:14}}>
+              <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:24,color:avg>=4?C.success:avg>=3?C.gold:C.danger,fontWeight:700}}>{avg}</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim,letterSpacing:"0.1em",textTransform:"uppercase"}}>Media giornaliera</div>
             </div>
           )}
         </Card>
@@ -1882,9 +1391,9 @@ const MoodView = ({moodLog, setMoodLog}) => {
           <Row gap={5} style={{justifyContent:"space-between",marginTop:8}}>
             {last7.map(({k,d,avg,emoji})=>(
               <div key={k} style={{flex:1,textAlign:"center"}}>
-                <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginBottom:5}}>{d}</div>
+                <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginBottom:5}}>{d}</div>
                 <div style={{fontSize:18,marginBottom:4}}>{emoji||"—"}</div>
-                {avg!==null && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:avg>=4?C.success:avg>=3?C.gold:C.danger}}>{avg.toFixed(1)}</div>}
+                {avg!==null && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:avg>=4?C.success:avg>=3?C.gold:C.danger}}>{avg.toFixed(1)}</div>}
               </div>
             ))}
           </Row>
@@ -2026,13 +1535,13 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
       <Section title="📓 Diario">
         <Card style={{marginBottom:14}}>
           <Row style={{justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-            <button onClick={prevMonth} style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:5,color:C.text,cursor:"pointer",padding:"4px 12px",fontSize:16}}>‹</button>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.accent,letterSpacing:"0.08em",textTransform:"uppercase",fontWeight:700}}>{monthName}</div>
-            <button onClick={nextMonth} style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:5,color:C.text,cursor:"pointer",padding:"4px 12px",fontSize:16}}>›</button>
+            <button onClick={prevMonth} style={{background:C.bg,border:`1px dashed ${C.border}`,borderRadius:5,color:C.text,cursor:"pointer",padding:"4px 12px",fontSize:16}}>‹</button>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.accent,letterSpacing:"0.08em",textTransform:"uppercase",fontWeight:700}}>{monthName}</div>
+            <button onClick={nextMonth} style={{background:C.bg,border:`1px dashed ${C.border}`,borderRadius:5,color:C.text,cursor:"pointer",padding:"4px 12px",fontSize:16}}>›</button>
           </Row>
           <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4}}>
             {["L","M","M","G","V","S","D"].map((d,i)=>(
-              <div key={i} style={{textAlign:"center",fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted,padding:"2px 0"}}>{d}</div>
+              <div key={i} style={{textAlign:"center",fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted,padding:"2px 0"}}>{d}</div>
             ))}
             {cells.map((k,i)=>{
               if(!k) return <div key={i}/>;
@@ -2045,7 +1554,7 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
               return (
                 <button key={i} onClick={()=>!isFuture&&setSelected(k)} disabled={isFuture}
                   style={{aspectRatio:"1",background:isSel?C.accentDim:hasData?`${C.success}11`:C.bg,border:`1px solid ${isSel?C.accent:isToday?C.gold:hasData?C.success+"44":C.border}`,borderRadius:6,color:isFuture?C.textMuted+"55":isSel?C.accent:C.text,cursor:isFuture?"default":"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:2,opacity:isFuture?.3:1,transition:"all .15s"}}>
-                  <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,fontWeight:isToday?700:400}}>{day}</span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,fontWeight:isToday?700:400}}>{day}</span>
                   {emoji && <span style={{fontSize:11,lineHeight:1}}>{emoji}</span>}
                 </button>
               );
@@ -2053,7 +1562,7 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
           </div>
         </Card>
 
-        <div style={{fontFamily:"'Cinzel',serif",fontSize:15,color:C.gold,textTransform:"capitalize",marginBottom:12,letterSpacing:"0.05em"}}>{selLabel}{selected===todayK?" · oggi":""}</div>
+        <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:15,color:C.gold,textTransform:"capitalize",marginBottom:12,letterSpacing:"0.05em"}}>{selLabel}{selected===todayK?" · oggi":""}</div>
 
         <Card glow style={{marginBottom:12}}>
           <Label>Diario</Label>
@@ -2062,7 +1571,7 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
 
         <Card style={{marginBottom:12,borderColor:"#9b59b622",background:"#9b59b606"}}>
           <Label style={{color:"#ce93d8"}}>⚰️ Il mio necrologio di oggi</Label>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted,marginBottom:8}}>Scrivi al passato — brutalmente onesto su come hai vissuto le ultime 24 ore</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted,marginBottom:8}}>Scrivi al passato — brutalmente onesto su come hai vissuto le ultime 24 ore</div>
           <Textarea
             value={mood.obituary||""}
             onChange={e=>updMood({obituary:e.target.value})}
@@ -2075,7 +1584,7 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
           <div style={{display:"flex",flexDirection:"column",gap:7,marginTop:4}}>
             {[0,1,2,3,4,5].map(i=>(
               <Row key={i} gap={8} style={{alignItems:"center"}}>
-                <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.gold,flexShrink:0,width:18}}>{i+1}.</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.gold,flexShrink:0,width:18}}>{i+1}.</span>
                 <Input
                   value={(mood.gratitude||[])[i]||""}
                   onChange={e=>{const g=[...((mood.gratitude)||["","","","","",""])];g[i]=e.target.value;updMood({gratitude:g});}}
@@ -2088,7 +1597,7 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
 
         <Card style={{marginBottom:12,borderColor:C.gold+"55",background:`${C.gold}06`}}>
           <Label style={{color:C.gold}}>Lo sto diventando</Label>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted,marginBottom:8}}>Scrivi al presente — come se fosse già vero</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted,marginBottom:8}}>Scrivi al presente — come se fosse già vero</div>
           <Textarea
             value={mood.affirmation||""}
             onChange={e=>updMood({affirmation:e.target.value})}
@@ -2096,8 +1605,8 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
             style={{minHeight:80,marginBottom:0,borderColor:C.gold+"44"}}/>
         </Card>
 
-        <Card style={{marginBottom:12,borderColor:"#4fc3f744",background:"#4fc3f706"}}>
-          <Label style={{color:"#4fc3f7"}}>🌱 Kaizen — Piccole domande, grandi cambiamenti</Label>
+        <Card style={{marginBottom:12,borderColor:"#DFFF0044",background:"#DFFF0006"}}>
+          <Label style={{color:"#DFFF00"}}>🌱 Kaizen — Piccole domande, grandi cambiamenti</Label>
           <div style={{display:"flex",flexDirection:"column",gap:14,marginTop:8}}>
             {[
               {area:"💼 Lavoro",q:"Qual è la cosa più piccola che posso fare oggi per far avanzare un progetto?",k:"kaizen_lavoro"},
@@ -2106,8 +1615,8 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
               {area:"❤️ Relazioni",q:"Chi potrei contattare o ringraziare oggi, anche con un solo messaggio?",k:"kaizen_relazioni"},
             ].map(({area,q,k})=>(
               <div key={k}>
-                <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:13,fontWeight:700,color:"#4fc3f7",marginBottom:2}}>{area}</div>
-                <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginBottom:6,fontStyle:"italic"}}>{q}</div>
+                <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,fontWeight:700,color:"#DFFF00",marginBottom:2}}>{area}</div>
+                <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginBottom:6,fontStyle:"italic"}}>{q}</div>
                 <Textarea value={mood[k]||""} onChange={e=>updMood({[k]:e.target.value})} placeholder="Scrivi qui la tua risposta..." style={{minHeight:60,marginBottom:0,fontSize:13}}/>
               </div>
             ))}
@@ -2125,18 +1634,18 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
             {MOOD_METRICS.map(({k,label,icons})=>(
               <div key={k}>
                 <Row style={{justifyContent:"space-between",marginBottom:5}}>
-                  <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:14,color:C.textDim,letterSpacing:"0.08em",textTransform:"uppercase"}}>{label}</span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:C.textDim,letterSpacing:"0.08em",textTransform:"uppercase"}}>{label}</span>
                   <span style={{fontSize:16}}>{icons[(mood.scores?.[k]||1)-1]}</span>
                 </Row>
                 <Row gap={5}>
                   {[1,2,3,4,5].map(v=>(
-                    <button key={v} onClick={()=>updMood({scores:{...mood.scores,[k]:v}})} style={{flex:1,background:mood.scores?.[k]===v?C.accentDim:C.bg,border:`1px solid ${mood.scores?.[k]===v?C.accent:C.border}`,borderRadius:4,color:mood.scores?.[k]===v?C.accent:C.textDim,padding:"6px 2px",cursor:"pointer",fontFamily:"'Share Tech Mono',monospace",fontSize:14}}>{v}</button>
+                    <button key={v} onClick={()=>updMood({scores:{...mood.scores,[k]:v}})} style={{flex:1,background:mood.scores?.[k]===v?C.accentDim:C.bg,border:`1px solid ${mood.scores?.[k]===v?C.accent:C.border}`,borderRadius:4,color:mood.scores?.[k]===v?C.accent:C.textDim,padding:"6px 2px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:14}}>{v}</button>
                   ))}
                 </Row>
               </div>
             ))}
           </div>
-          {moodAvg && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim,marginTop:10}}>Media: <span style={{color:moodAvg>=4?C.success:moodAvg>=3?C.gold:C.danger}}>{moodAvg}</span></div>}
+          {moodAvg && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textDim,marginTop:10}}>Media: <span style={{color:moodAvg>=4?C.success:moodAvg>=3?C.gold:C.danger}}>{moodAvg}</span></div>}
         </Card>
 
         <Card style={{marginBottom:12}}>
@@ -2144,7 +1653,7 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
           <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:6}}>
             {MEALS.map(meal=>(
               <Row key={meal.id} style={{justifyContent:"space-between",alignItems:"center"}}>
-                <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:14,color:C.textDim}}>{meal.icon} {meal.label}</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:C.textDim}}>{meal.icon} {meal.label}</span>
                 <Row gap={4}>
                   {MEAL_STATUS.map(st=>(
                     <button key={st.id} onClick={()=>setMeal(meal.id,st.id)} style={{background:diet.meals?.[meal.id]===st.id?st.color+"22":C.bg,border:`1px solid ${diet.meals?.[meal.id]===st.id?st.color:C.border}`,borderRadius:4,cursor:"pointer",padding:"4px 6px",fontSize:14,lineHeight:1}}>{st.icon}</button>
@@ -2159,8 +1668,8 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
           <Row style={{justifyContent:"space-between",alignItems:"center"}}>
             <Label style={{marginBottom:0}}>🚬 Sigarette</Label>
             <Row gap={10} style={{alignItems:"center"}}>
-              <button onClick={()=>setCigs(cigs-1)} style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:6,color:C.text,cursor:"pointer",width:38,height:38,fontSize:20,fontWeight:700}}>−</button>
-              <span style={{fontFamily:"'Cinzel',serif",fontSize:28,fontWeight:900,color:cigs>15?C.danger:cigs>8?C.orange:C.gold,minWidth:40,textAlign:"center"}}>{cigs}</span>
+              <button onClick={()=>setCigs(cigs-1)} style={{background:C.bg,border:`1px dashed ${C.border}`,borderRadius:6,color:C.text,cursor:"pointer",width:38,height:38,fontSize:20,fontWeight:700}}>−</button>
+              <span style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:28,fontWeight:900,color:cigs>15?C.danger:cigs>8?C.orange:C.gold,minWidth:40,textAlign:"center"}}>{cigs}</span>
               <button onClick={()=>setCigs(cigs+1)} style={{background:C.accentDim,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,cursor:"pointer",width:38,height:38,fontSize:20,fontWeight:700}}>+</button>
             </Row>
           </Row>
@@ -2169,23 +1678,23 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
         <Card style={{marginBottom:12}}>
           <Label>💭 Pensieri intrusivi oggi?</Label>
           <Grid cols={2} gap={8} style={{marginTop:6}}>
-            <button onClick={()=>setFocus(true)} style={{background:focusVal===true?"#051a08":C.bg,border:`2px solid ${focusVal===true?C.success:C.border}`,borderRadius:7,color:focusVal===true?C.success:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
+            <button onClick={()=>setFocus(true)} style={{background:focusVal===true?"#051a08":C.bg,border:`2px solid ${focusVal===true?C.success:C.border}`,borderRadius:7,color:focusVal===true?C.success:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
               <div style={{fontSize:22,marginBottom:4}}>🧠</div>NO — streak!
             </button>
-            <button onClick={()=>setFocus(false)} style={{background:focusVal===false?"#1a0505":C.bg,border:`2px solid ${focusVal===false?C.danger:C.border}`,borderRadius:7,color:focusVal===false?C.danger:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
+            <button onClick={()=>setFocus(false)} style={{background:focusVal===false?"#1a0505":C.bg,border:`2px solid ${focusVal===false?C.danger:C.border}`,borderRadius:7,color:focusVal===false?C.danger:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
               <div style={{fontSize:22,marginBottom:4}}>💀</div>SÌ — azzera
             </button>
           </Grid>
-          {focusVal!==null && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:focusVal?C.success:C.danger,marginTop:8,textAlign:"center"}}>{focusVal?"✓ Nessun pensiero intrusivo":"✗ Pensieri intrusivi presenti"}</div>}
+          {focusVal!==null && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:focusVal?C.success:C.danger,marginTop:8,textAlign:"center"}}>{focusVal?"✓ Nessun pensiero intrusivo":"✗ Pensieri intrusivi presenti"}</div>}
         </Card>
 
         <Card>
           <Label>Allenamento</Label>
           <Grid cols={2} gap={8} style={{marginBottom:(wo?.done)?12:0}}>
-            <button onClick={()=>updWorkout({done:true})} style={{background:wo?.done?"#051a08":C.bg,border:`2px solid ${wo?.done?C.success:C.border}`,borderRadius:7,color:wo?.done?C.success:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
+            <button onClick={()=>updWorkout({done:true})} style={{background:wo?.done?"#051a08":C.bg,border:`2px solid ${wo?.done?C.success:C.border}`,borderRadius:7,color:wo?.done?C.success:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
               <div style={{fontSize:22,marginBottom:4}}>💪</div>ALLENATO
             </button>
-            <button onClick={()=>updWorkout({done:false,type:"",note:""})} style={{background:wo?.done===false?"#1a0505":C.bg,border:`2px solid ${wo?.done===false?C.danger:C.border}`,borderRadius:7,color:wo?.done===false?C.danger:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
+            <button onClick={()=>updWorkout({done:false,type:"",note:""})} style={{background:wo?.done===false?"#1a0505":C.bg,border:`2px solid ${wo?.done===false?C.danger:C.border}`,borderRadius:7,color:wo?.done===false?C.danger:C.textDim,padding:"12px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:14,transition:"all .2s",textAlign:"center"}}>
               <div style={{fontSize:22,marginBottom:4}}>🛋️</div>SALTATO
             </button>
           </Grid>
@@ -2207,9 +1716,9 @@ const DiaryView = ({moodLog, setMoodLog, dietLog, setDietLog, smokeLog, setSmoke
             </Btn>
           </Row>
           {horoscope && horoscopeDate===selected && (
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,lineHeight:1.7,whiteSpace:"pre-wrap"}}>{horoscope}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.text,lineHeight:1.7,whiteSpace:"pre-wrap"}}>{horoscope}</div>
           )}
-          {!anthropicKey && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted,marginTop:4}}>Configura la chiave Anthropic dal tasto API</div>}
+          {!anthropicKey && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted,marginTop:4}}>Configura la chiave Anthropic dal tasto API</div>}
         </Card>
 
       </Section>
@@ -2229,27 +1738,27 @@ const SlotView = ({slotDays, slotStart, onReset}) => {
       <Section title="Discipline Tracker">
         <Card glow style={{textAlign:"center",padding:"28px 16px",marginBottom:14}}>
           <Label>Giorni senza slot</Label>
-          <div style={{fontFamily:"'Cinzel',serif",fontSize:64,fontWeight:900,color:col,lineHeight:1,textShadow:`0 0 24px ${col}55`,marginTop:8}} className="rp">{slotDays}</div>
-          {slotStart && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted,marginTop:8}}>dal {new Date(slotStart).toLocaleDateString("it-IT")}</div>}
+          <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:64,fontWeight:900,color:col,lineHeight:1,textShadow:`0 0 24px ${col}55`,marginTop:8}} >{slotDays}</div>
+          {slotStart && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textMuted,marginTop:8}}>dal {new Date(slotStart).toLocaleDateString("it-IT")}</div>}
           <div style={{marginTop:16}}>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.textDim,letterSpacing:"0.15em",marginBottom:6}}>NEXT MILESTONE: {next}d</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,letterSpacing:"0.15em",marginBottom:6}}>NEXT MILESTONE: {next}d</div>
             <ProgressBar pct={pct} color={col}/>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginTop:4}}>{pct}% to {next}d</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginTop:4}}>{pct}% to {next}d</div>
           </div>
         </Card>
         <Card style={{marginBottom:14}}>
           <Label>Milestones</Label>
           <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8}}>
             {ms.map(m=>(
-              <div key={m} style={{padding:"5px 10px",borderRadius:4,border:`1px solid ${slotDays>=m?col:C.border}`,background:slotDays>=m?`${col}11`:"transparent",fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:slotDays>=m?col:C.textMuted}}>
+              <div key={m} style={{padding:"5px 10px",borderRadius:4,border:`1px solid ${slotDays>=m?col:C.border}`,background:slotDays>=m?`${col}11`:"transparent",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:slotDays>=m?col:C.textMuted}}>
                 {m}d{slotDays>=m?" ✓":""}
               </div>
             ))}
           </div>
         </Card>
         <div style={{background:C.dangerDim,border:`1px solid ${C.danger}33`,borderRadius:8,padding:14}}>
-          <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.danger,marginBottom:6,letterSpacing:"0.1em"}}>⚠ RESET</div>
-          <button onClick={onReset} style={{width:"100%",background:"none",border:`1px solid ${C.danger}`,borderRadius:5,color:C.danger,padding:"10px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:16,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.danger,marginBottom:6,letterSpacing:"0.1em"}}>⚠ RESET</div>
+          <button onClick={onReset} style={{width:"100%",background:"none",border:`1px solid ${C.danger}`,borderRadius:5,color:C.danger,padding:"10px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,letterSpacing:"0.1em",textTransform:"uppercase"}}>
             [ Ho giocato — Reset ]
           </button>
         </div>
@@ -2295,33 +1804,33 @@ const BrainstormView = ({ideas=[], setIdeas, anthropicKey, onNeedKey}) => {
         {ideas.length>0 && (
           <Row gap={5} style={{marginBottom:12,flexWrap:"wrap"}}>
             {cats.map(c=>(
-              <button key={c} onClick={()=>setFilter(c)} style={{background:filter===c?C.accentDim:"transparent",border:`1px solid ${filter===c?C.accent:C.border}`,borderRadius:4,color:filter===c?C.accent:C.textDim,padding:"4px 9px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:15,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+              <button key={c} onClick={()=>setFilter(c)} style={{background:filter===c?C.accentDim:"transparent",border:`1px solid ${filter===c?C.accent:C.border}`,borderRadius:4,color:filter===c?C.accent:C.textDim,padding:"4px 9px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,letterSpacing:"0.1em",textTransform:"uppercase"}}>
                 {c}
               </button>
             ))}
           </Row>
         )}
-        {sorted.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"16px 0",textAlign:"center"}}>// Vault empty.</div>}
+        {sorted.length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"16px 0",textAlign:"center"}}>// Vault empty.</div>}
         <div style={{display:"flex",flexDirection:"column",gap:8}}>
           {sorted.map(idea=>(
             <Card key={idea.id}>
               <Row style={{justifyContent:"space-between",marginBottom:8}}>
                 <Row gap={8}>
-                  <div style={{fontFamily:"'Cinzel',serif",fontSize:18,fontWeight:700,color:idea.score>=8?C.gold:idea.score>=6?C.accent:C.textDim,lineHeight:1}}>{idea.score}</div>
+                  <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:18,fontWeight:700,color:idea.score>=8?C.gold:idea.score>=6?C.accent:C.textDim,lineHeight:1}}>{idea.score}</div>
                   <Chip color={C.accent}>{idea.category}</Chip>
                 </Row>
                 <button onClick={()=>{setIdeas(prev=>prev.filter(x=>x.id!==idea.id));deleteItem('ideas',idea.id);}} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:16,padding:"0 2px"}}>×</button>
               </Row>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,marginBottom:8,lineHeight:1.6}}>{idea.refined}</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.text,marginBottom:8,lineHeight:1.6}}>{idea.refined}</div>
               {idea.action && (
-                <div style={{background:C.accentDim,border:`1px solid ${C.borderHi}`,borderRadius:4,padding:"6px 10px",marginBottom:8}}>
-                  <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase"}}>ACTION → </span>
-                  <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.text}}>{idea.action}</span>
+                <div style={{background:C.accentDim,border:`1px dashed ${C.borderHi}`,borderRadius:4,padding:"6px 10px",marginBottom:8}}>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase"}}>ACTION → </span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.text}}>{idea.action}</span>
                 </div>
               )}
               <Row gap={5} style={{flexWrap:"wrap",alignItems:"center"}}>
                 {(idea.tags||[]).map(t=><Chip key={t} color={C.textMuted}>#{t}</Chip>)}
-                <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginLeft:"auto"}}>{idea.createdAt}</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginLeft:"auto"}}>{idea.createdAt}</span>
               </Row>
             </Card>
           ))}
@@ -2332,8 +1841,8 @@ const BrainstormView = ({ideas=[], setIdeas, anthropicKey, onNeedKey}) => {
 };
 
 // ─── AGENT ────────────────────────────────────────────────────────────────────
-const AgentView = ({clients,leads,quests,tasks=[],ideas,workoutLog,dietLog,moodLog,anthropicKey,onNeedKey}) => {
-  const [msgs, setMsgs] = useState([{role:"sys",content:"System online. Ho accesso a tutti i tuoi dati live. Cosa vuoi sapere, Player?"}]);
+const AgentView = ({clients,leads,tasks=[],ideas,workoutLog,dietLog,moodLog,anthropicKey,onNeedKey}) => {
+  const [msgs, setMsgs] = useState([{role:"sys",content:"Ho accesso a tutti i tuoi dati live. Cosa vuoi sapere?"}]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [taskClientId, setTaskClientId] = useState("");
@@ -2346,13 +1855,11 @@ const AgentView = ({clients,leads,quests,tasks=[],ideas,workoutLog,dietLog,moodL
     const txt = input.trim(); setInput("");
     const next = [...msgs,{role:"user",content:txt}];
     setMsgs(next); setLoading(true);
-    const xp = getXP(clients,leads,quests,tasks||[]);
     const today = todayStr();
-    const ctx = `Sei The System — AI di Andrea (il Player), freelance web design a Vicenza con Studio Brillo.
-RANK: ${getRank(xp).r} — ${xp} XP
+    const ctx = `Sei The System, l'assistente di Andrea, freelance web design a Vicenza con Studio Brillo.
 CLIENTI: ${clients.map(c=>`${c.name}[${c.stage}${c.income?",€"+c.income:""}]`).join(",")||"nessuno"}
 PIPELINE: ${leads.map(l=>`${l.name}[${l.stage}]`).join(",")||"vuota"}
-QUEST: ${quests.filter(q=>q.done).length}/${quests.length} — aperte: ${quests.filter(q=>!q.done).map(q=>q.text).join(",")||"nessuna"}
+TASK APERTI: ${(tasks||[]).filter(t=>!t.done).map(t=>t.text).slice(0,8).join(",")||"nessuno"}
 OGGI: workout=${workoutLog[today]?.done?"sì":"no"} | dieta=${dietLog[today]?.ok===true?"ok":dietLog[today]?.ok===false?"sgarro":"N/D"} | umore=${moodLog[today]?.emoji||"N/D"}
 IDEAS: ${ideas.slice(0,3).map(i=>`"${(i.refined||"").slice(0,40)}"[${i.score}/10]`).join(",")||"vuoto"}
 Tono: diretto, da mentore, italiano. Conciso e utile.`;
@@ -2367,20 +1874,20 @@ Tono: diretto, da mentore, italiano. Conciso e utile.`;
 
   return (
     <div className="fi" style={{display:"flex",flexDirection:"column",height:"calc(100dvh - 200px)",minHeight:380}}>
-      <div style={{fontFamily:"'Cinzel',serif",fontSize:16,color:C.accent,letterSpacing:"0.15em",marginBottom:12}}>THE SYSTEM — AI AGENT</div>
+      <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:16,color:C.accent,letterSpacing:"0.15em",marginBottom:12}}>THE SYSTEM — AI AGENT</div>
       <div style={{flex:1,overflow:"auto",display:"flex",flexDirection:"column",gap:8,paddingBottom:8}}>
         {msgs.map((m,i)=>(
           <Row key={i} style={{justifyContent:m.role==="user"?"flex-end":"flex-start",alignItems:"flex-end"}}>
-            <div style={{maxWidth:"88%",padding:"10px 14px",borderRadius:8,background:m.role==="user"?C.accentDim:C.panel,border:`1px solid ${m.role==="user"?C.accent:C.border}`,fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.text,lineHeight:1.65}}>
-              {m.role!=="user" && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.accent,marginBottom:5,letterSpacing:"0.12em"}}>THE SYSTEM://</div>}
+            <div style={{maxWidth:"88%",padding:"10px 14px",borderRadius:8,background:m.role==="user"?C.accentDim:C.panel,border:`1px solid ${m.role==="user"?C.accent:C.border}`,fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.text,lineHeight:1.65}}>
+              {m.role!=="user" && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.accent,marginBottom:5,letterSpacing:"0.12em"}}>THE SYSTEM://</div>}
               <div style={{whiteSpace:"pre-wrap"}}>{m.content}</div>
             </div>
           </Row>
         ))}
-        {loading && <div style={{display:"flex"}}><div style={{padding:"10px 14px",borderRadius:8,background:C.panel,border:`1px solid ${C.border}`,fontFamily:"'Share Tech Mono',monospace",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim}} className="blink">processing</div></div>}
+        {loading && <div style={{display:"flex"}}><div style={{padding:"10px 14px",borderRadius:8,background:C.panel,border:`1px dashed ${C.border}`,fontFamily:"'Inter',system-ui,sans-serif",fontSize:"clamp(9px,0.9vw,13px)",color:C.textDim}} className="blink">processing</div></div>}
         <div ref={endRef}/>
       </div>
-      <Row gap={7} style={{paddingTop:10,borderTop:`1px solid ${C.border}`}}>
+      <Row gap={7} style={{paddingTop:10,borderTop:`1px dashed ${C.border}`}}>
         <Input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Chiedimi qualcosa..." style={{marginBottom:0,flex:1}}/>
         <Btn onClick={send} disabled={loading} style={{flexShrink:0,padding:"9px 14px"}}>→</Btn>
       </Row>
@@ -2414,9 +1921,9 @@ const WeightView = ({weightLog, setWeightLog}) => {
         {last && (
           <Card glow style={{marginBottom:14,textAlign:"center",padding:"20px 16px"}}>
             <Label>Ultimo rilevato — {last.date}</Label>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:52,fontWeight:900,color:C.accent,lineHeight:1}} className="rp">{last.weight}<span style={{fontSize:16,color:C.textDim}}> kg</span></div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:52,fontWeight:900,color:C.accent,lineHeight:1}} >{last.weight}<span style={{fontSize:16,color:C.textDim}}> kg</span></div>
             {diff!==null && (
-              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:parseFloat(diff)<0?C.success:parseFloat(diff)>0?C.danger:C.textDim,marginTop:6}}>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:parseFloat(diff)<0?C.success:parseFloat(diff)>0?C.danger:C.textDim,marginTop:6}}>
                 {parseFloat(diff)>0?"+":""}{diff} kg rispetto alla misurazione precedente
               </div>
             )}
@@ -2438,9 +1945,9 @@ const WeightView = ({weightLog, setWeightLog}) => {
                 const h = Math.max(Math.round(((e.weight-minW)/range)*50)+10,10);
                 return (
                   <div key={e.id} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:6,color:C.textDim}}>{e.weight}</div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:6,color:C.textDim}}>{e.weight}</div>
                     <div style={{width:"100%",height:h,background:C.accent,borderRadius:"3px 3px 0 0",opacity:.8}}/>
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:6,color:C.textMuted}}>{e.date.slice(5)}</div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:6,color:C.textMuted}}>{e.date.slice(5)}</div>
                   </div>
                 );
               })}
@@ -2454,11 +1961,11 @@ const WeightView = ({weightLog, setWeightLog}) => {
               {entries.slice(0,10).map(e=>(
                 <Row key={e.id} style={{justifyContent:"space-between"}}>
                   <div>
-                    <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.text}}>{e.weight} kg</span>
-                    {e.note && <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim,marginLeft:8}}>{e.note}</span>}
+                    <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.text}}>{e.weight} kg</span>
+                    {e.note && <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,marginLeft:8}}>{e.note}</span>}
                   </div>
                   <Row gap={8}>
-                    <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textMuted}}>{e.date}</span>
+                    <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textMuted}}>{e.date}</span>
                     <button onClick={()=>setWeightLog(prev=>prev.filter(x=>x.id!==e.id))} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:13}}>×</button>
                   </Row>
                 </Row>
@@ -2508,7 +2015,7 @@ const HabitsView = ({habits, setHabits, habitLog, setHabitLog}) => {
   return (
     <div className="fi">
       <Section title="Abitudini" action={<Btn size="sm" onClick={()=>setModal(true)}>+ Nuova</Btn>}>
-        {habits.length===0 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// Nessuna abitudine. Aggiungine una.</div>}
+        {habits.length===0 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// Nessuna abitudine. Aggiungine una.</div>}
         <div style={{display:"flex",flexDirection:"column",gap:10}}>
           {habits.map(h=>{
             const todayVal = habitLog[`${h.id}-${today}`]||0;
@@ -2524,20 +2031,20 @@ const HabitsView = ({habits, setHabits, habitLog, setHabitLog}) => {
                       <Row gap={10}>
                         <span style={{fontSize:22}}>{h.icon}</span>
                         <div>
-                          <div style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,color:done?C.success:C.text,fontSize:16}}>{h.name}</div>
+                          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,color:done?C.success:C.text,fontSize:16}}>{h.name}</div>
                           <Row gap={10} style={{marginTop:3}}>
-                            <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.orange}}>🔥 {streak}d</span>
-                            <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim}}>{thisWeek}/7 sett.</span>
-                            <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:pct30>=70?C.success:pct30>=40?C.gold:C.danger}}>{pct30}% mese</span>
+                            <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.orange}}>🔥 {streak}d</span>
+                            <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textDim}}>{thisWeek}/7 sett.</span>
+                            <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:pct30>=70?C.success:pct30>=40?C.gold:C.danger}}>{pct30}% mese</span>
                           </Row>
                         </div>
                       </Row>
                       <Row gap={8}>
-                        <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:done?C.success:C.textDim}}>{todayVal}/{h.target}</div>
+                        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:done?C.success:C.textDim}}>{todayVal}/{h.target}</div>
                         <button onClick={()=>setHabits(prev=>prev.filter(x=>x.id!==h.id))} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:16}}>×</button>
                       </Row>
                     </Row>
-                    <button onClick={()=>logHabit(h.id)} style={{width:"100%",background:done?C.successDim:C.bg,border:`2px solid ${done?C.success:C.border}`,borderRadius:6,color:done?C.success:C.textDim,padding:"10px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:15,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s",marginBottom:10}}>
+                    <button onClick={()=>logHabit(h.id)} style={{width:"100%",background:done?C.successDim:C.bg,border:`2px solid ${done?C.success:C.border}`,borderRadius:6,color:done?C.success:C.textDim,padding:"10px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:15,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s",marginBottom:10}}>
                       {done ? "✓ Fatto oggi" : `Segna (+1)`}
                     </button>
                     {/* 30-day chart */}
@@ -2550,7 +2057,7 @@ const HabitsView = ({habits, setHabits, habitLog, setHabitLog}) => {
                           return <div key={d} style={{flex:1,borderRadius:2,background:ok?C.success:partial?C.gold:C.bg,border:`1px solid ${ok?C.success:partial?C.gold:C.border}`,height:ok?"100%":partial?"60%":"30%",transition:"height .2s"}}/>;
                         })}
                       </div>
-                      <div style={{display:"flex",justifyContent:"space-between",fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted,marginTop:4}}>
+                      <div style={{display:"flex",justifyContent:"space-between",fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted,marginTop:4}}>
                         <span>30 giorni fa</span><span>oggi</span>
                       </div>
                     </div>
@@ -2562,7 +2069,7 @@ const HabitsView = ({habits, setHabits, habitLog, setHabitLog}) => {
                         const dayShort = new Date(d).toLocaleDateString("it-IT",{weekday:"short"});
                         return (
                           <div key={d} style={{flex:1,textAlign:"center"}}>
-                            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted,marginBottom:3}}>{dayShort}</div>
+                            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted,marginBottom:3}}>{dayShort}</div>
                             <div style={{aspectRatio:"1",borderRadius:4,background:ok?C.successDim:C.bg,border:`1px solid ${ok?C.success:C.border}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,color:ok?C.success:C.textMuted}}>
                               {ok?"✓":""}
                             </div>
@@ -2606,27 +2113,27 @@ const DueBadge = ({iso, done}) => {
   const d = new Date(iso);
   if(isNaN(d.getTime())) return null;
   const late = !done && d.getTime() < Date.now();
-  return <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:late?C.danger:"#8fa3bf",display:"block",marginTop:3}}>⏰ {d.toLocaleString("it-IT",{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Rome"})}</span>;
+  return <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:late?C.danger:"#A0A0A0",display:"block",marginTop:3}}>⏰ {d.toLocaleString("it-IT",{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Rome"})}</span>;
 };
 
 const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
   const [modal, setModal] = useState(false);
   const [name, setName] = useState("");
-  const [color, setColor] = useState("#4fc3f7");
+  const [color, setColor] = useState("#DFFF00");
   const [expanded, setExpanded] = useState(null);
   const [newTask, setNewTask] = useState({});
   const [importModal, setImportModal] = useState(null);
   const [importText, setImportText] = useState("");
   const [importLoading, setImportLoading] = useState(false);
 
-  const COLORS = ["#4fc3f7","#dfff00","#4caf50","#f44336","#ff9800","#ce93d8","#80cbc4","#fff"];
+  const COLORS = ["#DFFF00","#dfff00","#4caf50","#f44336","#ff9800","#ce93d8","#80cbc4","#fff"];
 
   const saveProjects = (np) => { setProjects(np); DB.setSetting("projects", np); };
 
   const addProject = () => {
     if(!name.trim()) return;
     saveProjects([...projects, {id:uid(), name:name.trim(), color, tasks:[], createdAt:todayStr()}]);
-    setName(""); setColor("#4fc3f7"); setModal(false);
+    setName(""); setColor("#DFFF00"); setModal(false);
   };
 
   const addTask = (pid) => {
@@ -2678,12 +2185,12 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
   return (
     <div>
       <Row style={{justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-        <div style={{fontFamily:"'Cinzel',serif",fontSize:16,color:C.accent,letterSpacing:"0.12em",textTransform:"uppercase"}}>Progetti</div>
+        <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:16,color:C.accent,letterSpacing:"0.12em",textTransform:"uppercase"}}>Progetti</div>
         <Btn size="sm" onClick={()=>setModal(true)}>+ Nuovo</Btn>
       </Row>
 
       {projects.length===0 && (
-        <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// Nessun progetto. Creane uno.</div>
+        <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textMuted,padding:"20px 0",textAlign:"center"}}>// Nessun progetto. Creane uno.</div>
       )}
 
       <div style={{display:"flex",flexDirection:"column",gap:10}}>
@@ -2696,12 +2203,12 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
               <Row style={{justifyContent:"space-between",marginBottom:8}}>
                 <Row gap={10} style={{flex:1,cursor:"pointer",minWidth:0}} onClick={()=>setExpanded(isOpen?null:p.id)}>
                   <div style={{width:10,height:10,borderRadius:"50%",background:p.color,flexShrink:0,marginTop:3}}/>
-                  <span style={{fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:17,color:pct===100?C.success:C.text}}>{p.name}</span>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:17,color:pct===100?C.success:C.text}}>{p.name}</span>
                 </Row>
                 <Row gap={8} style={{flexShrink:0}}>
-                  <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:pct===100?C.success:p.color}}>{tasks.filter(t=>t.done).length}/{tasks.length}</span>
-                  <span style={{fontFamily:"'Cinzel',serif",fontSize:15,fontWeight:700,color:pct===100?C.success:p.color}}>{pct}%</span>
-                  <button onClick={()=>setExpanded(isOpen?null:p.id)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:4,color:C.textDim,cursor:"pointer",fontSize:13,padding:"2px 8px"}}>{isOpen?"▲":"▼"}</button>
+                  <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:pct===100?C.success:p.color}}>{tasks.filter(t=>t.done).length}/{tasks.length}</span>
+                  <span style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:15,fontWeight:700,color:pct===100?C.success:p.color}}>{pct}%</span>
+                  <button onClick={()=>setExpanded(isOpen?null:p.id)} style={{background:"none",border:`1px dashed ${C.border}`,borderRadius:4,color:C.textDim,cursor:"pointer",fontSize:13,padding:"2px 8px"}}>{isOpen?"▲":"▼"}</button>
                   <button onClick={()=>saveProjects(projects.filter(x=>x.id!==p.id))} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:15}}>×</button>
                 </Row>
               </Row>
@@ -2712,10 +2219,10 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
 
               {isOpen && (
                 <div style={{marginTop:4}}>
-                  <div style={{marginBottom:14,padding:"10px 0",borderBottom:`1px solid ${C.border}`}}>
+                  <div style={{marginBottom:14,padding:"10px 0",borderBottom:`1px dashed ${C.border}`}}>
                     <Row style={{justifyContent:"space-between",marginBottom:6}}>
-                      <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:13,color:C.textDim,letterSpacing:"0.08em",textTransform:"uppercase"}}>Avanzamento</span>
-                      <span style={{fontFamily:"'Cinzel',serif",fontSize:15,fontWeight:700,color:pct===100?C.success:p.color}}>{pct}%</span>
+                      <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textDim,letterSpacing:"0.08em",textTransform:"uppercase"}}>Avanzamento</span>
+                      <span style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:15,fontWeight:700,color:pct===100?C.success:p.color}}>{pct}%</span>
                     </Row>
                     <input type="range" min={0} max={100} step={5}
                       value={pct}
@@ -2723,14 +2230,14 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
                       style={{width:"100%",accentColor:pct===100?C.success:p.color,cursor:"pointer",height:6}}/>
                   </div>
                   {tasks.length===0 && (
-                    <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textMuted,padding:"8px 0",textAlign:"center"}}>// Nessuna task. Aggiungine una.</div>
+                    <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textMuted,padding:"8px 0",textAlign:"center"}}>// Nessuna task. Aggiungine una.</div>
                   )}
                   {tasks.map(t=>(
-                    <Row key={t.id} gap={10} style={{padding:"8px 4px",borderBottom:`1px solid ${C.border}`,alignItems:"center"}}>
+                    <Row key={t.id} gap={10} style={{padding:"8px 4px",borderBottom:`1px dashed ${C.border}`,alignItems:"center"}}>
                       <button onClick={()=>toggleTask(p.id,t.id)} style={{width:20,height:20,borderRadius:4,border:`2px solid ${t.done?p.color:C.border}`,background:t.done?p.color:"transparent",cursor:"pointer",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",padding:0}}>
                         {t.done && <span style={{color:"#000",fontSize:12,fontWeight:900}}>✓</span>}
                       </button>
-                      <div style={{flex:1,minWidth:0}}><span style={{display:"block",wordBreak:"break-word",fontFamily:"'Share Tech Mono',monospace",fontSize:14,color:t.done?C.textMuted:C.text,textDecoration:t.done?"line-through":"none",lineHeight:1.4}}>{t.text}</span><DueBadge iso={t.due} done={t.done}/></div>
+                      <div style={{flex:1,minWidth:0}}><span style={{display:"block",wordBreak:"break-word",fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,color:t.done?C.textMuted:C.text,textDecoration:t.done?"line-through":"none",lineHeight:1.4}}>{t.text}</span><DueBadge iso={t.due} done={t.done}/></div>
                       <button onClick={()=>deleteTask(p.id,t.id)} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:14,flexShrink:0}}>×</button>
                     </Row>
                   ))}
@@ -2742,7 +2249,7 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
                 </div>
               )}
 
-              {pct===100 && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.success,marginTop:8,textAlign:"center"}}>✓ COMPLETATO</div>}
+              {pct===100 && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.success,marginTop:8,textAlign:"center"}}>✓ COMPLETATO</div>}
             </Card>
           );
         })}
@@ -2766,7 +2273,7 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
       )}
       {importModal && (
         <Modal title="Import Task" onClose={()=>setImportModal(null)}>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginBottom:10}}>Incolla le task — anche tutto su una riga, l'AI le separa automaticamente</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginBottom:10}}>Incolla le task — anche tutto su una riga, l'AI le separa automaticamente</div>
           <Textarea value={importText} onChange={e=>setImportText(e.target.value)} placeholder="Fase 0 - Task uno Fase 1 - Task due..." style={{minHeight:200,marginBottom:8,fontSize:13}} autoFocus/>
           <Row gap={8}>
             <Btn variant="ghost" style={{flex:1,justifyContent:"center"}} onClick={()=>setImportModal(null)}>Annulla</Btn>
@@ -2779,22 +2286,14 @@ const ProjectsView = ({projects, setProjects, apiKeys={}}) => {
 };
 
 
-const TaskNotesView = ({tasks,setTasks,notes,setNotes,projects,setProjects,anthropicKey,onNeedKey,clients=[],apiKeys={}}) => {
-  const [subtab, setSubtab] = useState("tasks");
-  return (
-    <div className="fi">
-      <div style={{display:"flex",gap:6,marginBottom:16}}>
-        {[["tasks","Task"],["projects","Progetti"],["notes","Note"]].map(([k,l])=>(
-          <button key={k} onClick={()=>setSubtab(k)} style={{flex:1,background:subtab===k?C.accentDim:"transparent",border:`1px solid ${subtab===k?C.accent:C.border}`,borderRadius:5,color:subtab===k?C.accent:C.textDim,padding:"8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s"}}>
-            {l}
-          </button>
-        ))}
-      </div>
-      {subtab==="tasks" && <TasksView tasks={tasks} setTasks={setTasks} anthropicKey={anthropicKey} onNeedKey={onNeedKey} clients={clients}/>}
-      {subtab==="projects" && <ProjectsView projects={projects||[]} setProjects={setProjects} apiKeys={apiKeys}/>}
-      {subtab==="notes" && <NotesView notes={notes} setNotes={setNotes}/>}
-    </div>
-  );
+const TaskNotesView = ({tasks,setTasks,notes,setNotes,projects,setProjects,anthropicKey,onNeedKey,clients=[],apiKeys={},extra=[]}) => {
+  const items = [
+    ["tasks","Task",<TasksView tasks={tasks} setTasks={setTasks} anthropicKey={anthropicKey} onNeedKey={onNeedKey} clients={clients}/>],
+    ["projects","Progetti",<ProjectsView projects={projects||[]} setProjects={setProjects} apiKeys={apiKeys}/>],
+    ["notes","Note",<NotesView notes={notes} setNotes={setNotes}/>],
+    ...extra,
+  ];
+  return <TabbedView storeKey="ts_sub_tasks" items={items}/>;
 };
 
 // ─── SALUTE (workout + diet + weight merged) ───────────────────────────────────
@@ -2804,7 +2303,7 @@ const SaluteView = ({workoutLog,setWorkoutLog,dietLog,setDietLog,weightLog,setWe
     <div className="fi">
       <div style={{display:"flex",gap:6,marginBottom:16}}>
         {[["workout","Workout"],["diet","Dieta"],["weight","Peso"]].map(([k,l])=>(
-          <button key={k} onClick={()=>setSubtab(k)} style={{flex:1,background:subtab===k?C.accentDim:"transparent",border:`1px solid ${subtab===k?C.accent:C.border}`,borderRadius:5,color:subtab===k?C.accent:C.textDim,padding:"8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s"}}>
+          <button key={k} onClick={()=>setSubtab(k)} style={{flex:1,background:subtab===k?C.accentDim:"transparent",border:`1px solid ${subtab===k?C.accent:C.border}`,borderRadius:5,color:subtab===k?C.accent:C.textDim,padding:"8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s"}}>
             {l}
           </button>
         ))}
@@ -2869,7 +2368,7 @@ const CheckinView = ({moodLog,setMoodLog,habits,setHabits,habitLog,setHabitLog,s
     <div className="fi">
       <div style={{display:"flex",gap:6,marginBottom:16,flexWrap:"wrap"}}>
         {[["mood","Mood"],["habits","Abitudini"],["focus","Streak"],["smoke","🚬"]].map(([k,l])=>(
-          <button key={k} onClick={()=>setSubtab(k)} style={{flex:1,minWidth:"22%",background:subtab===k?C.accentDim:"transparent",border:`1px solid ${subtab===k?C.accent:C.border}`,borderRadius:5,color:subtab===k?C.accent:C.textDim,padding:"8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:13,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s"}}>
+          <button key={k} onClick={()=>setSubtab(k)} style={{flex:1,minWidth:"22%",background:subtab===k?C.accentDim:"transparent",border:`1px solid ${subtab===k?C.accent:C.border}`,borderRadius:5,color:subtab===k?C.accent:C.textDim,padding:"8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:13,letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s"}}>
             {l}
           </button>
         ))}
@@ -2881,29 +2380,29 @@ const CheckinView = ({moodLog,setMoodLog,habits,setHabits,habitLog,setHabitLog,s
       {subtab==="focus" && (
         <div>
           <Card glow color={streak>7?C.success:streak>3?C.gold:C.accent} style={{marginBottom:14,textAlign:"center",padding:"24px 16px"}}>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,letterSpacing:"0.2em",marginBottom:8}}>STREAK</div>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:72,fontWeight:900,color:streak>7?C.success:streak>3?C.gold:C.accent,lineHeight:1}} className="rp">{streak}</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginTop:8}}>giorni</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,letterSpacing:"0.2em",marginBottom:8}}>STREAK</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:72,fontWeight:900,color:streak>7?C.success:streak>3?C.gold:C.accent,lineHeight:1}} >{streak}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginTop:8}}>giorni</div>
           </Card>
           <Card style={{marginBottom:14}}>
             <Label>Oggi — intrusive thoughts?</Label>
             <Grid cols={2} gap={8} style={{marginTop:8}}>
-              <button onClick={()=>handleFocus(true)} style={{background:todayFocus===true?C.successDim:"transparent",border:`2px solid ${todayFocus===true?C.success:C.border}`,borderRadius:7,color:todayFocus===true?C.success:C.textDim,padding:"14px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,textTransform:"uppercase",transition:"all .2s",textAlign:"center"}}>
+              <button onClick={()=>handleFocus(true)} style={{background:todayFocus===true?C.successDim:"transparent",border:`2px solid ${todayFocus===true?C.success:C.border}`,borderRadius:7,color:todayFocus===true?C.success:C.textDim,padding:"14px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:14,textTransform:"uppercase",transition:"all .2s",textAlign:"center"}}>
                 <div style={{fontSize:26,marginBottom:4}}>✅</div>NO
               </button>
-              <button onClick={()=>handleFocus(false)} style={{background:todayFocus===false?C.dangerDim:"transparent",border:`2px solid ${todayFocus===false?C.danger:C.border}`,borderRadius:7,color:todayFocus===false?C.danger:C.textDim,padding:"14px 8px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontWeight:700,fontSize:14,textTransform:"uppercase",transition:"all .2s",textAlign:"center"}}>
+              <button onClick={()=>handleFocus(false)} style={{background:todayFocus===false?C.dangerDim:"transparent",border:`2px solid ${todayFocus===false?C.danger:C.border}`,borderRadius:7,color:todayFocus===false?C.danger:C.textDim,padding:"14px 8px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontWeight:700,fontSize:14,textTransform:"uppercase",transition:"all .2s",textAlign:"center"}}>
                 <div style={{fontSize:26,marginBottom:4}}>❌</div>SÌ
               </button>
             </Grid>
-            {todayFocus===false && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.danger,marginTop:10,textAlign:"center"}}>// streak azzerata. domani si ricomincia.</div>}
-            {todayFocus===true && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.success,marginTop:10,textAlign:"center"}}>// +1 giorno. tieni duro.</div>}
+            {todayFocus===false && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.danger,marginTop:10,textAlign:"center"}}>// streak azzerata. domani si ricomincia.</div>}
+            {todayFocus===true && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.success,marginTop:10,textAlign:"center"}}>// +1 giorno. tieni duro.</div>}
           </Card>
           <Card>
             <Label>Ultimi 14 giorni</Label>
             <div style={{display:"flex",gap:4,marginTop:10}}>
               {last14focus.map(({k,short,val})=>(
                 <div key={k} style={{flex:1,textAlign:"center"}}>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:10,color:C.textMuted,marginBottom:4}}>{short}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:10,color:C.textMuted,marginBottom:4}}>{short}</div>
                   <div style={{aspectRatio:"1",borderRadius:4,background:val===true?C.successDim:val===false?C.dangerDim:C.bg,border:`1px solid ${val===true?C.success:val===false?C.danger:C.border}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12}}>
                     {val===true?"✓":val===false?"×":""}
                   </div>
@@ -2917,37 +2416,37 @@ const CheckinView = ({moodLog,setMoodLog,habits,setHabits,habitLog,setHabitLog,s
       {subtab==="smoke" && (
         <div>
           <Card glow style={{marginBottom:14,textAlign:"center",padding:"20px 16px"}}>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,letterSpacing:"0.15em",marginBottom:8}}>OGGI</div>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:64,fontWeight:900,color:todaySmoke>15?C.danger:todaySmoke>8?C.orange:C.gold,lineHeight:1}}>{todaySmoke}</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginTop:6}}>sigarette</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,letterSpacing:"0.15em",marginBottom:8}}>OGGI</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:64,fontWeight:900,color:todaySmoke>15?C.danger:todaySmoke>8?C.orange:C.gold,lineHeight:1}}>{todaySmoke}</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginTop:6}}>sigarette</div>
             <Row gap={12} style={{justifyContent:"center",marginTop:14}}>
-              <button onClick={()=>updateSmoke(todaySmoke-1)} style={{background:C.bg,border:`1px solid ${C.border}`,borderRadius:6,color:C.text,cursor:"pointer",padding:"8px 22px",fontFamily:"'Cinzel',serif",fontSize:22,fontWeight:700}}>−</button>
-              <button onClick={()=>updateSmoke(todaySmoke+1)} style={{background:C.accentDim,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,cursor:"pointer",padding:"8px 22px",fontFamily:"'Cinzel',serif",fontSize:22,fontWeight:700}}>+</button>
+              <button onClick={()=>updateSmoke(todaySmoke-1)} style={{background:C.bg,border:`1px dashed ${C.border}`,borderRadius:6,color:C.text,cursor:"pointer",padding:"8px 22px",fontFamily:"'Nulshock','Inter',sans-serif",fontSize:22,fontWeight:700}}>−</button>
+              <button onClick={()=>updateSmoke(todaySmoke+1)} style={{background:C.accentDim,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,cursor:"pointer",padding:"8px 22px",fontFamily:"'Nulshock','Inter',sans-serif",fontSize:22,fontWeight:700}}>+</button>
             </Row>
           </Card>
           <Card style={{marginBottom:14}}>
             <Row style={{justifyContent:"space-between",marginBottom:10}}>
               <div>
                 <Label>Questa settimana</Label>
-                <div style={{fontFamily:"'Cinzel',serif",fontSize:22,color:avg7<avg7prev?C.success:avg7>avg7prev?C.danger:C.gold,fontWeight:700}}>{avg7.toFixed(1)}<span style={{fontSize:12,color:C.textDim}}>/g</span></div>
+                <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:22,color:avg7<avg7prev?C.success:avg7>avg7prev?C.danger:C.gold,fontWeight:700}}>{avg7.toFixed(1)}<span style={{fontSize:12,color:C.textDim}}>/g</span></div>
               </div>
               <div style={{textAlign:"right"}}>
                 <Label>Scorsa settimana</Label>
-                <div style={{fontFamily:"'Cinzel',serif",fontSize:22,color:C.textDim,fontWeight:700}}>{avg7prev.toFixed(1)}<span style={{fontSize:12,color:C.textMuted}}>/g</span></div>
+                <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:22,color:C.textDim,fontWeight:700}}>{avg7prev.toFixed(1)}<span style={{fontSize:12,color:C.textMuted}}>/g</span></div>
               </div>
             </Row>
-            {avg7<avg7prev && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.success}}>↓ -{(avg7prev-avg7).toFixed(1)}/g rispetto alla scorsa settimana</div>}
-            {avg7>avg7prev && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.danger}}>↑ +{(avg7-avg7prev).toFixed(1)}/g rispetto alla scorsa settimana</div>}
-            {avg7===avg7prev && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim}}>= stabile</div>}
+            {avg7<avg7prev && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.success}}>↓ -{(avg7prev-avg7).toFixed(1)}/g rispetto alla scorsa settimana</div>}
+            {avg7>avg7prev && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.danger}}>↑ +{(avg7-avg7prev).toFixed(1)}/g rispetto alla scorsa settimana</div>}
+            {avg7===avg7prev && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim}}>= stabile</div>}
           </Card>
           <Card>
             <Label>Ultimi 14 giorni</Label>
             <div style={{display:"flex",gap:3,alignItems:"flex-end",height:60,marginTop:10}}>
               {last14smoke.map(({k,short,n})=>(
                 <div key={k} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:10,color:C.textMuted}}>{n||""}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:10,color:C.textMuted}}>{n||""}</div>
                   <div style={{width:"100%",background:n>15?C.danger:n>8?C.orange:n>0?C.gold:C.bg,border:`1px solid ${n>0?C.border:"transparent"}`,borderRadius:"2px 2px 0 0",height:`${Math.max(Math.round((n/maxSmoke)*50),n>0?4:2)}px`,transition:"height .3s"}}/>
-                  <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:10,color:C.textMuted}}>{short}</div>
+                  <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:10,color:C.textMuted}}>{short}</div>
                 </div>
               ))}
             </div>
@@ -2959,22 +2458,22 @@ const CheckinView = ({moodLog,setMoodLog,habits,setHabits,habitLog,setHabitLog,s
 };
 
 // ─── SETTINGS VIEW ────────────────────────────────────────────────────────────
-const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,payments,workoutLog,dietLog,moodLog,weightLog,habits,habitLog,slotDays,slotStart,apiKeys,keyDraft,setKeyDraft,saveKeys,onSyncNow}) => {
+const SettingsView = ({clients,leads,tasks,ideas,goals,notes,payments,workoutLog,dietLog,moodLog,weightLog,habits,habitLog,slotDays,slotStart,apiKeys,keyDraft,setKeyDraft,saveKeys,onSyncNow}) => {
   return (
     <div className="fi">
       <Section title="Configurazione">
         <Card style={{marginBottom:10}}>
-          <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>API Keys</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>API Keys</div>
           <Label>Anthropic API Key</Label>
           <Input type="password" value={keyDraft.anthropic||""} onChange={e=>setKeyDraft({...keyDraft,anthropic:e.target.value})} placeholder="sk-ant-..."/>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginTop:-10,marginBottom:10}}>console.anthropic.com › API Keys</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginTop:-10,marginBottom:10}}>console.anthropic.com › API Keys</div>
           <Label>Apify API Key</Label>
           <Input type="password" value={keyDraft.apify||""} onChange={e=>setKeyDraft({...keyDraft,apify:e.target.value})} placeholder="apify_api_..."/>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.textMuted,marginTop:-10,marginBottom:0}}>console.apify.com › Settings › Integrations</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textMuted,marginTop:-10,marginBottom:0}}>console.apify.com › Settings › Integrations</div>
         </Card>
 
         <Card style={{marginBottom:10,borderColor:C.success+"33",background:`${C.success}05`}}>
-          <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.success,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>🗄 Supabase Sync</div>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.success,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>🗄 Supabase Sync</div>
           <Label>Project URL</Label>
           <Input value={keyDraft.sbUrl||""} onChange={e=>setKeyDraft({...keyDraft,sbUrl:e.target.value})} placeholder="https://xxxx.supabase.co"/>
           <Label>Anon Public Key</Label>
@@ -2986,35 +2485,27 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
 
       <Section title="Reset & Export">
         <div style={{display:"flex",flexDirection:"column",gap:8}}>
-          <Row style={{justifyContent:"space-between",alignItems:"center",background:C.bg,border:`1px solid ${C.border}`,borderRadius:6,padding:"12px 14px"}}>
+          <Row style={{justifyContent:"space-between",alignItems:"center",background:C.bg,border:`1px dashed ${C.border}`,borderRadius:6,padding:"12px 14px"}}>
             <div>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,fontWeight:600}}>Reset Quest giornaliere</div>
-              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim,marginTop:2}}>Segna tutte le quest come non fatte</div>
-            </div>
-            <button onClick={()=>setQuests(q=>q.map(x=>({...x,done:false})))} style={{background:"none",border:`1px solid ${C.orange}`,borderRadius:4,color:C.orange,cursor:"pointer",padding:"6px 12px",fontFamily:"'Rajdhani',sans-serif",fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",flexShrink:0}}>Reset</button>
-          </Row>
-
-          <Row style={{justifyContent:"space-between",alignItems:"center",background:C.bg,border:`1px solid ${C.border}`,borderRadius:6,padding:"12px 14px"}}>
-            <div>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.text,fontWeight:600}}>Esporta dati (JSON)</div>
-              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim,marginTop:2}}>Backup completo di tutti i dati</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.text,fontWeight:600}}>Esporta dati (JSON)</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,marginTop:2}}>Backup completo di tutti i dati</div>
             </div>
             <button onClick={()=>{
-              const data={clients,leads,quests,tasks,ideas,goals,notes,payments,workoutLog,dietLog,moodLog,weightLog,habits,habitLog,slotDays,slotStart,exportedAt:new Date().toISOString()};
+              const data={clients,leads,tasks,ideas,goals,notes,payments,workoutLog,dietLog,moodLog,weightLog,habits,habitLog,slotDays,slotStart,exportedAt:new Date().toISOString()};
               const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
               const url=URL.createObjectURL(blob);
               const a=document.createElement("a");
               a.href=url;a.download=`the-system-${todayStr()}.json`;a.click();
               URL.revokeObjectURL(url);
-            }} style={{background:"none",border:`1px solid ${C.accent}`,borderRadius:4,color:C.accent,cursor:"pointer",padding:"6px 12px",fontFamily:"'Rajdhani',sans-serif",fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",flexShrink:0}}>Export</button>
+            }} style={{background:"none",border:`1px solid ${C.accent}`,borderRadius:4,color:C.accent,cursor:"pointer",padding:"6px 12px",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",flexShrink:0}}>Export</button>
           </Row>
 
           <Row style={{justifyContent:"space-between",alignItems:"center",background:`${C.danger}08`,border:`1px solid ${C.danger}33`,borderRadius:6,padding:"12px 14px"}}>
             <div>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:15,color:C.danger,fontWeight:600}}>Reset TUTTO</div>
-              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:15,color:C.textDim,marginTop:2}}>Cancella tutti i dati locali permanentemente</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.danger,fontWeight:600}}>Reset TUTTO</div>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,color:C.textDim,marginTop:2}}>Cancella tutti i dati locali permanentemente</div>
             </div>
-            <button onClick={()=>{if(!window.confirm("Sicuro? Cancella TUTTI i dati locali."))return;localStorage.clear();window.location.reload();}} style={{background:"none",border:`1px solid ${C.danger}`,borderRadius:4,color:C.danger,cursor:"pointer",padding:"6px 12px",fontFamily:"'Rajdhani',sans-serif",fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",flexShrink:0}}>RESET</button>
+            <button onClick={()=>{if(!window.confirm("Sicuro? Cancella TUTTI i dati locali."))return;localStorage.clear();window.location.reload();}} style={{background:"none",border:`1px solid ${C.danger}`,borderRadius:4,color:C.danger,cursor:"pointer",padding:"6px 12px",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,letterSpacing:"0.08em",textTransform:"uppercase",flexShrink:0}}>RESET</button>
           </Row>
         </div>
       </Section>
@@ -3024,15 +2515,15 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
             {[
               ["Versione","The System v1.0"],
-              ["Player","Andrea // Studio Brillo"],
+              ["Utente","Andrea // Studio Brillo"],
               ["Clienti",clients.length],
               ["Lead",leads.length],
               ["Task totali",tasks.length],
               ["Idee in vault",ideas.length],
             ].map(([k,v])=>(
               <Row key={k} style={{justifyContent:"space-between"}}>
-                <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.textDim}}>{k}</span>
-                <span style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:C.text}}>{v}</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.textDim}}>{k}</span>
+                <span style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:C.text}}>{v}</span>
               </Row>
             ))}
           </div>
@@ -3041,7 +2532,7 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
 
       <Section title="Sync">
         <Card style={{marginBottom:10}}>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim,marginBottom:10}}>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,color:C.textDim,marginBottom:10}}>
             Push automatico ogni 1.5s. Pull automatico ogni 30s. Premi per forzare sync immediato.
           </div>
           <button onClick={async()=>{
@@ -3050,7 +2541,7 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
             if(!token){alert("Non sei loggato");return;}
             if(onSyncNow) await onSyncNow();
             alert("Sync completato!");
-          }} style={{width:"100%",background:C.accentDim,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,padding:"12px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:15,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+          }} style={{width:"100%",background:C.accentDim,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,padding:"12px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
             [ 🔄 SYNC ORA ]
           </button>
         </Card>
@@ -3058,7 +2549,7 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
 
       <Section title="🔔 Notifiche">
         <Card style={{marginBottom:10}}>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.textDim,marginBottom:12}}>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:C.textDim,marginBottom:12}}>
             Attiva le push notification per ricevere reminder anche quando l'app è chiusa. Funziona su PC e mobile.
           </div>
           <button onClick={async()=>{
@@ -3073,10 +2564,10 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
                 alert("Notifiche non autorizzate. Vai su chrome://settings/content/notifications e rimuovi lemac77.github.io dalla lista bloccati, poi riprova.");
               }
             } catch(e){ alert("Errore: "+e.message); }
-          }} style={{width:"100%",background:`${C.accent}15`,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,padding:"12px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:15,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:8}}>
+          }} style={{width:"100%",background:`${C.accent}15`,border:`1px solid ${C.accent}`,borderRadius:6,color:C.accent,padding:"12px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:8}}>
             [ 🔔 ATTIVA NOTIFICHE ]
           </button>
-          <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:C.textMuted}}>
+          <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:C.textMuted}}>
             Stato: {typeof Notification !== "undefined" ? Notification.permission : "non supportato"}
           </div>
         </Card>
@@ -3084,7 +2575,7 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
 
       <Section title="Account">
         <Card style={{borderColor:C.danger+"33"}}>
-          <button onClick={()=>{if(window.confirm("Sei sicuro di voler uscire?")){sbAuth.signOut();window.location.reload();}}} style={{width:"100%",background:"none",border:`1px solid ${C.danger}`,borderRadius:6,color:C.danger,padding:"12px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:15,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+          <button onClick={()=>{if(window.confirm("Sei sicuro di voler uscire?")){sbAuth.signOut();window.location.reload();}}} style={{width:"100%",background:"none",border:`1px solid ${C.danger}`,borderRadius:6,color:C.danger,padding:"12px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:15,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
             [ LOGOUT — ESCI DAL SISTEMA ]
           </button>
         </Card>
@@ -3094,8 +2585,270 @@ const SettingsView = ({quests,setQuests,clients,leads,tasks,ideas,goals,notes,pa
 };
 
 // ─── APP ROOT ─────────────────────────────────────────────────────────────────
+// ─── SCHEDE (sotto-menu a pillole) ───────────────────────────────────────────
+const TabbedView = ({items, storeKey}) => {
+  const [v, setV] = useState(()=>{ const saved = LS.get(storeKey, items[0][0]); return items.some(x=>x[0]===saved)?saved:items[0][0]; });
+  const pick = k => { setV(k); LS.set(storeKey, k); };
+  const cur = items.find(x=>x[0]===v) || items[0];
+  return (
+    <div className="fi">
+      <div style={{display:"flex",gap:8,marginBottom:18,overflowX:"auto",scrollbarWidth:"none"}}>
+        {items.map(([k,l])=>{
+          const on = cur[0]===k;
+          return (
+            <button key={k} onClick={()=>pick(k)} style={{flexShrink:0,padding:on?"8px 16px":"7px 15px",borderRadius:999,border:on?"none":`1px dashed ${C.border}`,background:on?C.accent:"transparent",color:on?"#000":C.textDim,fontFamily:F_UI,fontWeight:on?700:600,fontSize:12,letterSpacing:"0.1em",textTransform:"uppercase",cursor:"pointer"}}>{l}</button>
+          );
+        })}
+      </div>
+      {cur[2]}
+    </div>
+  );
+};
+
+// ─── OGGI ─────────────────────────────────────────────────────────────────────
+const romeDay = d => new Date(d).toLocaleDateString("sv-SE",{timeZone:"Europe/Rome"});
+const romeHM = d => new Date(d).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Rome"});
+const romeMin = d => { const [h,m] = romeHM(d).split(":").map(Number); return h*60+m; };
+const pad2 = n => String(n).padStart(2,"0");
+
+const SLabel = ({children,color}) => (
+  <div style={{fontFamily:F_UI,fontSize:11,fontWeight:600,letterSpacing:"0.2em",color:color||C.accent,textTransform:"uppercase"}}>/ {children}</div>
+);
+
+const TodayView = ({tasks,setTasks,payments,workoutLog,smokeLog={},setSmokeLog,onWeeklyReview,go}) => {
+  const [mode,setMode] = useState(()=>LS.get("ts_today_mode","focus"));
+  const [now,setNow] = useState(()=>new Date());
+  const [run,setRun] = useState(()=>LS.get("ts_focus_run",null));
+  const [plan,setPlan] = useState(null);
+  const [planTime,setPlanTime] = useState("10:00");
+  useEffect(()=>{ const t=setInterval(()=>setNow(new Date()), run?1000:30000); return ()=>clearInterval(t); },[!!run]);
+
+  const setM = m => { setMode(m); LS.set("ts_today_mode",m); };
+  const today = romeDay(now);
+  const save = (t,patch) => { const {_d,...clean}=t; const u={...clean,...patch}; setTasks(prev=>prev.map(x=>x.id===t.id?u:x)); pushItem("tasks",u); };
+  const stop = () => { setRun(null); LS.set("ts_focus_run",null); };
+  const start = t => { const r={id:t.id,startedAt:Date.now()}; setRun(r); LS.set("ts_focus_run",r); };
+  const finish = t => { save(t,{done:true,done_at:todayStr()}); if(run&&run.id===t.id) stop(); };
+
+  const dated = tasks.filter(t=>t.due_at).map(t=>({...t,_d:new Date(t.due_at)})).filter(t=>!isNaN(t._d.getTime())).sort((a,b)=>a._d-b._d);
+  const openDated = dated.filter(t=>!t.done);
+  const late = openDated.filter(t=>romeDay(t._d)<today);
+  const todayOpen = openDated.filter(t=>romeDay(t._d)===today);
+  const dayAll = dated.filter(t=>romeDay(t._d)===today);
+  const undated = tasks.filter(t=>!t.done && !t.due_at);
+  const queue = [...late,...todayOpen,...undated];
+  const next = (run && queue.find(t=>t.id===run.id)) || queue[0];
+  const running = !!(run && next && next.id===run.id);
+  const doneToday = tasks.filter(t=>t.done && t.done_at===todayStr()).length;
+  const metaOf = t => t.due_at ? `${romeDay(t.due_at)<today?"In ritardo":"Oggi"} · ${romeHM(t.due_at)}` : "Senza orario";
+
+  const el = running ? Math.max(0,Math.floor((now.getTime()-run.startedAt)/1000)) : 0;
+  const clock = `${pad2(Math.floor(el/60))}:${pad2(el%60)}`;
+
+  const openPlan = t => { setPlan(t); setPlanTime(t.due_at ? romeHM(t.due_at) : `${pad2(Math.min(20,Math.max(8,now.getHours()+1)))}:00`); };
+  const savePlan = () => {
+    const [h,m] = planTime.split(":").map(Number);
+    if(isNaN(h)||isNaN(m)) return;
+    const d = new Date(); d.setHours(h,m,0,0);
+    save(plan,{due_at:d.toISOString()}); setPlan(null);
+  };
+
+  const sum = arr => arr.reduce((a,p)=>a+(parseFloat(p.amount)||0),0);
+  const monthTot = sum(payments.filter(p=>p.date?.startsWith(today.slice(0,7))));
+  const yearTot = sum(payments.filter(p=>p.date?.startsWith(today.slice(0,4))));
+  const pct = Math.min(100,Math.round(yearTot/FORFETTARIO_CAP*100));
+
+  const dk = todayStr();
+  const cigs = smokeLog[dk]||0;
+  const setCigs = v => setSmokeLog&&setSmokeLog(s=>({...s,[dk]:Math.max(0,v)}));
+  const wo = workoutLog[dk];
+
+  const dateLabel = now.toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Rome"});
+
+  const controls = (t,big) => (running && run.id===t.id) ? (
+    <div>
+      <div style={{fontFamily:F_NUL,fontSize:big?34:20,color:C.accent,margin:"6px 0 12px"}}>{clock}</div>
+      <Row gap={8}>
+        <button onClick={()=>finish(t)} style={{flex:2,height:50,border:"none",borderRadius:14,background:C.accent,color:"#000",fontFamily:F_NUL,fontSize:14,cursor:"pointer",textTransform:"uppercase"}}>Fatto</button>
+        <button onClick={stop} style={{flex:1,height:50,border:`1px dashed ${C.border}`,borderRadius:14,background:"transparent",color:C.textDim,fontFamily:F_UI,fontWeight:700,fontSize:12,letterSpacing:"0.1em",cursor:"pointer",textTransform:"uppercase"}}>Stop</button>
+      </Row>
+    </div>
+  ) : (
+    <button onClick={()=>start(t)} style={{width:"100%",height:big?54:46,border:"none",borderRadius:14,background:C.accent,color:"#000",fontFamily:F_NUL,fontSize:big?16:13,letterSpacing:"0.04em",cursor:"pointer",textTransform:"uppercase"}}>Parti ora</button>
+  );
+
+  // ---- FOCUS ----
+  const prios = queue.filter(t=>!next||t.id!==next.id).slice(0,3);
+  const focus = (
+    <>
+      <Card style={{padding:18,borderRadius:16}}>
+        <div style={{position:"absolute",right:-46,top:-46,width:150,height:150,borderRadius:"50%",border:`1px dashed ${C.border}`}}/>
+        <div style={{position:"absolute",right:-18,top:-18,width:94,height:94,borderRadius:"50%",border:`1px dashed ${C.border}`,opacity:.6}}/>
+        <div style={{position:"relative"}}>
+          <SLabel>{running?"In corso":"Adesso"}</SLabel>
+          {next ? (
+            <>
+              <div style={{fontFamily:F_NUL,fontSize:24,lineHeight:1.12,color:"#fff",margin:"10px 0 6px",textTransform:"uppercase",wordBreak:"break-word"}}>{next.text}</div>
+              <div style={{fontFamily:F_UI,fontSize:13,color:C.textDim,marginBottom:16}}>{metaOf(next)}</div>
+              {controls(next,true)}
+            </>
+          ) : (
+            <div style={{fontFamily:F_UI,fontSize:14,color:C.textDim,margin:"14px 0 4px",lineHeight:1.5}}>Nessuna task aperta. Aggiungine una dalla scheda Task.</div>
+          )}
+        </div>
+      </Card>
+
+      {prios.length>0 && (
+        <div>
+          <Row style={{justifyContent:"space-between",marginBottom:6}}>
+            <SLabel>Priorità</SLabel>
+            <div style={{fontFamily:F_UI,fontSize:11,fontWeight:600,letterSpacing:"0.15em",color:C.textDim}}>{doneToday} FATTE OGGI</div>
+          </Row>
+          <div style={{borderTop:`1px dashed ${C.border}`}}>
+            {prios.map((t,i)=>(
+              <div key={t.id} style={{display:"grid",gridTemplateColumns:"46px minmax(0,1fr) auto",alignItems:"center",padding:"11px 0",borderBottom:i<prios.length-1?`1px dashed ${C.border}`:"none"}}>
+                <div style={{fontFamily:F_NUL,fontSize:22,color:"rgba(223,255,0,0.45)"}}>{pad2(i+1)}</div>
+                <button onClick={()=>openPlan(t)} style={{background:"none",border:"none",textAlign:"left",cursor:"pointer",color:"#fff",padding:0}}>
+                  <div style={{fontFamily:F_UI,fontSize:15,fontWeight:600}}>{t.text}</div>
+                  <div style={{fontFamily:F_UI,fontSize:12,color:C.textDim,marginTop:1}}>{t.due_at?metaOf(t):"Tocca per dare un orario"}</div>
+                </button>
+                <button onClick={()=>finish(t)} aria-label="Segna fatta" style={{width:26,height:26,borderRadius:"50%",border:`2px solid ${C.accent}`,background:"transparent",cursor:"pointer"}}/>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  // ---- TIMELINE ----
+  const hrs = dayAll.map(t=>Math.floor(romeMin(t._d)/60));
+  const tlStart = Math.min(8,...hrs), tlEnd = Math.max(20,...hrs.map(h=>h+2));
+  const U = 48, H = (tlEnd-tlStart)*U;
+  const yOf = min => (min-tlStart*60)/60*U;
+  const laneEnd = [];
+  const placed = dayAll.map(t=>{ const st=romeMin(t._d); let l=laneEnd.findIndex(e=>e<=st); if(l<0){l=laneEnd.length;laneEnd.push(0);} laneEnd[l]=st+45; return {t,st,l:Math.min(l,1)}; });
+  const nLanes = placed.some(p=>p.l===1)?2:1;
+  const nowMin = romeMin(now);
+  const timeline = (
+    <>
+      <div style={{position:"relative",height:H,marginTop:4}}>
+        {Array.from({length:tlEnd-tlStart},(_,k)=>(
+          <div key={k}>
+            <div style={{position:"absolute",left:0,top:k*U,width:40,marginTop:-7,fontFamily:F_UI,fontSize:11,fontWeight:500,color:C.textDim,lineHeight:"14px"}}>{pad2(tlStart+k)}:00</div>
+            <div style={{position:"absolute",left:48,right:0,top:k*U,borderTop:"1px dashed rgba(223,255,0,0.15)"}}/>
+          </div>
+        ))}
+        {placed.map(({t,st,l})=>{
+          const isNext = next && t.id===next.id && !t.done;
+          const base = {position:"absolute",top:yOf(st)+2,height:U*0.8,boxSizing:"border-box",borderRadius:12,padding:"7px 12px",overflow:"hidden",textAlign:"left",cursor:"pointer",left:`calc(52px + (100% - 52px) * ${l} / ${nLanes})`,width:`calc((100% - 52px) / ${nLanes} - 4px)`};
+          const look = t.done ? {background:C.panel,border:`1px dashed ${C.border}`,color:C.textDim}
+                      : isNext ? {background:C.accent,border:"none",color:"#000"}
+                      : {background:"transparent",border:`1px dashed ${C.borderHi}`,color:"#fff"};
+          return (
+            <button key={t.id} onClick={()=>openPlan(t)} style={{...base,...look}}>
+              <div style={{fontFamily:F_NUL,fontSize:12,lineHeight:1.2,textTransform:"uppercase",textDecoration:t.done?"line-through":"none",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.text}</div>
+              <div style={{fontFamily:F_UI,fontSize:12,marginTop:2,opacity:isNext?.75:1,color:isNext?"#000":C.textDim}}>{romeHM(t._d)}</div>
+            </button>
+          );
+        })}
+        {nowMin>=tlStart*60 && nowMin<=tlEnd*60 && (
+          <>
+            <div style={{position:"absolute",left:44,right:0,top:yOf(nowMin),height:2,background:"#fff",pointerEvents:"none"}}/>
+            <div style={{position:"absolute",left:40,top:yOf(nowMin)-4,width:10,height:10,borderRadius:"50%",background:"#fff",pointerEvents:"none"}}/>
+          </>
+        )}
+      </div>
+      {undated.length>0 && (
+        <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+          <SLabel>Da pianificare</SLabel>
+          {undated.slice(0,6).map(t=>(
+            <button key={t.id} onClick={()=>openPlan(t)} style={{border:`1px dashed ${C.border}`,background:"transparent",color:"#fff",borderRadius:999,padding:"6px 12px",fontFamily:F_UI,fontSize:13,cursor:"pointer",maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.text}</button>
+          ))}
+        </div>
+      )}
+      {next && (
+        <Card style={{padding:"12px 14px",borderRadius:16}}>
+          <Row style={{justifyContent:"space-between",gap:12}}>
+            <div style={{minWidth:0}}>
+              <div style={{fontFamily:F_UI,fontSize:10,fontWeight:600,letterSpacing:"0.2em",color:C.textDim}}>{running?"IN CORSO":"PROSSIMA"}</div>
+              <div style={{fontFamily:F_UI,fontSize:14,fontWeight:600,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{next.text}</div>
+            </div>
+            <div style={{flexShrink:0,width:running?200:120}}>{controls(next,false)}</div>
+          </Row>
+        </Card>
+      )}
+    </>
+  );
+
+  return (
+    <div className="fi" style={{display:"flex",flexDirection:"column",gap:16}}>
+      <Row style={{justifyContent:"space-between"}}>
+        <SLabel color={C.textDim}>{dateLabel}</SLabel>
+        {onWeeklyReview && <button onClick={onWeeklyReview} style={{background:"none",border:`1px dashed ${C.border}`,borderRadius:999,color:C.accent,cursor:"pointer",padding:"5px 12px",fontFamily:F_UI,fontSize:11,fontWeight:700,letterSpacing:"0.12em",textTransform:"uppercase"}}>Review</button>}
+      </Row>
+      <Row style={{justifyContent:"space-between",alignItems:"flex-end"}}>
+        <h1 style={{fontFamily:F_NUL,fontSize:44,lineHeight:1.05,color:"#fff",textTransform:"uppercase",letterSpacing:"0.01em"}}>Oggi<span style={{color:C.accent}}>.</span></h1>
+        <Row gap={6}>
+          {[["focus","Focus"],["timeline","Timeline"]].map(([k,l])=>{
+            const on = mode===k;
+            return <button key={k} onClick={()=>setM(k)} style={{padding:on?"8px 14px":"7px 13px",borderRadius:999,border:on?"none":`1px dashed ${C.border}`,background:on?C.accent:"transparent",color:on?"#000":C.textDim,fontFamily:F_UI,fontWeight:on?700:600,fontSize:11,letterSpacing:"0.1em",textTransform:"uppercase",cursor:"pointer"}}>{l}</button>;
+          })}
+        </Row>
+      </Row>
+
+      {mode==="focus" ? focus : timeline}
+
+      <Grid cols={2} gap={12}>
+        <button onClick={()=>go("money")} style={{textAlign:"left",background:"none",border:"none",padding:0,cursor:"pointer"}}>
+          <Card style={{padding:"14px 16px",borderRadius:16}}>
+            <Label>Incassato</Label>
+            <div style={{fontFamily:F_NUL,fontSize:22,color:C.accent,marginTop:8}}>{Number(monthTot).toLocaleString("de-DE")} <span style={{fontFamily:F_UI,fontWeight:700,fontSize:17}}>€</span></div>
+          </Card>
+        </button>
+        <button onClick={()=>go("money")} style={{textAlign:"left",background:"none",border:"none",padding:0,cursor:"pointer"}}>
+          <Card style={{padding:"14px 16px",borderRadius:16}}>
+            <Label>Soglia 85K</Label>
+            <div style={{fontFamily:F_NUL,fontSize:22,color:C.accent,marginTop:8}}>{pct}<span style={{fontFamily:F_UI,fontWeight:700,fontSize:17}}>%</span></div>
+            <ProgressBar pct={pct} style={{marginTop:8}}/>
+          </Card>
+        </button>
+      </Grid>
+
+      <Card style={{padding:"14px 16px",borderRadius:16}}>
+        <Row style={{justifyContent:"space-between"}}>
+          <div>
+            <SLabel>Sigarette oggi</SLabel>
+            <div style={{fontFamily:F_NUL,fontSize:34,color:cigs>15?C.danger:cigs>8?C.orange:"#fff",marginTop:6}}>{cigs}</div>
+          </div>
+          <Row gap={10}>
+            <button onClick={()=>setCigs(cigs-1)} aria-label="Meno una" style={{width:48,height:48,borderRadius:14,border:`1px dashed ${C.border}`,background:"transparent",color:"#fff",fontSize:24,cursor:"pointer"}}>−</button>
+            <button onClick={()=>setCigs(cigs+1)} aria-label="Più una" style={{width:48,height:48,borderRadius:14,border:"none",background:C.accent,color:"#000",fontSize:24,fontWeight:700,cursor:"pointer"}}>+</button>
+          </Row>
+        </Row>
+        <div style={{borderTop:`1px dashed ${C.border}`,marginTop:12,paddingTop:10,fontFamily:F_UI,fontSize:13,color:C.textDim}}>
+          Allenamento: <span style={{color:wo?.done?C.accent:"#fff"}}>{wo?.done?`fatto${wo.type?" · "+wo.type:""}`:"non ancora"}</span>
+        </div>
+      </Card>
+
+      {plan && (
+        <Modal title="Pianifica" onClose={()=>setPlan(null)}>
+          <div style={{fontFamily:F_UI,fontSize:15,fontWeight:600,color:"#fff",marginBottom:14,lineHeight:1.4}}>{plan.text}</div>
+          <Label>Orario di oggi</Label>
+          <Input type="time" value={planTime} onChange={e=>setPlanTime(e.target.value)}/>
+          <Row gap={8} style={{flexWrap:"wrap"}}>
+            <Btn variant="ghost" style={{flex:1,justifyContent:"center"}} onClick={()=>{save(plan,{due_at:null});setPlan(null);}}>Togli orario</Btn>
+            <Btn variant="gold" style={{flex:1,justifyContent:"center"}} onClick={()=>{finish(plan);setPlan(null);}}>Fatto</Btn>
+            <Btn style={{flex:2,justifyContent:"center"}} onClick={savePlan}>Salva orario</Btn>
+          </Row>
+        </Modal>
+      )}
+    </div>
+  );
+};
+
 export default function App() {
-  const [tab, setTab] = useState("dashboard");
+  const [tab, setTab] = useState("today");
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState(false);
@@ -3120,7 +2873,6 @@ export default function App() {
   // Data state - all from Supabase
   const [clients, setClients] = useState([]);
   const [leads, setLeads] = useState([]);
-  const [quests, setQuests] = useState(DEFAULT_FIXED);
   const [tasks, setTasks] = useState([]);
   const [ideas, setIdeas] = useState([]);
   const [goals, setGoals] = useState([]);
@@ -3140,9 +2892,6 @@ export default function App() {
   const [apiKeys, setApiKeys] = useState({apify:"",anthropic:""});
   const [showKeys, setShowKeys] = useState(false);
   const [keyDraft, setKeyDraft] = useState({apify:"",anthropic:"",sbUrl:"",sbKey:""});
-  const [aiQuestModal, setAiQuestModal] = useState(false);
-  const [aiQuestSuggestions, setAiQuestSuggestions] = useState(null);
-  const [aiQuestLoading, setAiQuestLoading] = useState(false);
   const [weeklyModal, setWeeklyModal] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState(null);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
@@ -3189,19 +2938,6 @@ export default function App() {
           if(data.apiKeys) setApiKeys(data.apiKeys);
           // Tasks: Supabase wins
           if(data.tasks) setTasks(data.tasks);
-          // Quests: load but filter done ones
-          if(data.quests){
-            const t=todayStr(); const lr=data.lastReset||"";
-            if(lr!==t){
-              // New day - reset fixed quests, remove variable done ones
-              const reset=data.quests.filter(q=>q.fixed).map(q=>({...q,done:false}));
-              setQuests(reset.length?reset:DEFAULT_FIXED);
-              DB.setSetting("last_reset",t);
-            } else {
-              // Same day - show only undone quests (variable) + all fixed
-              setQuests(data.quests.filter(q=>q.fixed||!q.done));
-            }
-          }
         }
         setSbConnected(true);
       } catch(e){ console.error("Pull failed:", e); }
@@ -3210,7 +2946,7 @@ export default function App() {
   },[session]);
 
   // Expose stateRef globally
-  stateRef.current = {clients,leads,quests,tasks,ideas,goals,notes,payments,workoutLog,dietLog,moodLog,weightLog,habitLog,habits,slotDays,slotStart,apiKeys,smokeLog,focusLog,projects};
+  stateRef.current = {clients,leads,tasks,ideas,goals,notes,payments,workoutLog,dietLog,moodLog,weightLog,habitLog,habits,slotDays,slotStart,apiKeys,smokeLog,focusLog,projects};
   window.__stateRef = stateRef;
 
   // Auto-push settings-based data (logs) to Supabase on change
@@ -3224,46 +2960,6 @@ export default function App() {
   useEffect(()=>{ if(loaded&&getSB()) DB.setSetting("focus_log",focusLog); },[focusLog]);
   useEffect(()=>{ if(loaded&&getSB()) DB.setSetting("slot_days",slotDays); },[slotDays]);
   useEffect(()=>{ if(loaded&&getSB()) DB.setSetting("slot_start",slotStart); },[slotStart]);
-
-  // AI quest generation on first open of day (weekdays only)
-  useEffect(()=>{
-    if(!loaded) return;
-    const today = todayStr();
-    const dayOfWeek = new Date().getDay();
-    if(dayOfWeek === 0 || dayOfWeek === 6) return;
-    const key = apiKeys.anthropic;
-    if(!key) return;
-    (async()=>{
-      const lastAiQuest = await DB.getSetting("ai_quest_date","");
-      if(lastAiQuest === today || lastAiQuest === `"${today}"`) return;
-      const timer = setTimeout(async()=>{
-      setAiQuestLoading(true);
-      try {
-        const openTasks = tasks.filter(t=>!t.done).slice(0,5).map(t=>t.text);
-        const ctx = `Sei The System, l'AI di Andrea (freelance web design, Studio Brillo, Vicenza).
-Oggi è ${today}. Genera 3-5 quest variabili personalizzate per la giornata di Andrea.
-- Task aperti (NON replicare): ${openTasks.join(", ")||"nessuno"}
-- Lead in trattativa: ${leads.filter(l=>l.stage==="In trattativa").map(l=>l.name).join(", ")||"nessuno"}
-- Clienti attivi: ${clients.filter(c=>!["Consegnato","Pagato"].includes(c.stage)).map(c=>c.name).join(", ")||"nessuno"}
-Le quest devono essere SPECIFICHE e ACTIONABLE per oggi, NON duplicare i task. Rispondi SOLO con JSON:
-{"quests":["testo quest 1","testo quest 2","testo quest 3"]}`;
-        const res = await fetch("https://apify-worker.luciettiandrea.workers.dev/anthropic/v1/messages",{
-          method:"POST",
-          headers:{"Content-Type":"application/json","x-api-key":key},
-          body:JSON.stringify({model:"claude-sonnet-4-5",max_tokens:300,messages:[{role:"user",content:ctx}]})
-        });
-        const d = await res.json();
-        const parsed = JSON.parse((d.content?.[0]?.text||"{}").replace(/```json|```/g,"").trim());
-        if(parsed.quests?.length){
-          setAiQuestSuggestions(parsed.quests);
-          setAiQuestModal(true);
-          DB.setSetting("ai_quest_date", today);
-        }
-      } catch(e){ console.log("AI quest failed:", e); }
-      setAiQuestLoading(false);
-    }, 2000);
-    })();
-  },[loaded]);
 
   const generateWeeklyReport = async () => {
     const key = apiKeys.anthropic;
@@ -3306,71 +3002,47 @@ Tono diretto, da coach.`;
     setWeeklyLoading(false);
   };
 
-  const nav = [
-    {id:"dashboard",label:"Home"},
-    {id:"quests",label:"Quest"},
-    {id:"tasknotes",label:"Task"},
-    {id:"agent",label:"Agent"},
-    {id:"brainstorm",label:"Ideas"},
-    {id:"salute",label:"Salute"},
-    {id:"checkin",label:"Check-in"},
-    {id:"diary",label:"Diario"},
-    {id:"goals",label:"Goals"},
-    {id:"clients",label:"Clienti"},
-    {id:"finance",label:"Finanze"},
-    
-    {id:"settings",label:"Setup"},
+  const tabs = [
+    {id:"today",label:"Oggi",icon:"M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"},
+    {id:"tasks",label:"Task",icon:"M12 21a9 9 0 100-18 9 9 0 000 18zM8 12.5l2.7 2.7L16 9.5"},
+    {id:"money",label:"Clienti e Soldi",icon:"M3 7a2 2 0 012-2h13v4M3 7v11a2 2 0 002 2h15V9H5a2 2 0 01-2-2zM16.5 14.5h.01"},
+    {id:"body",label:"Corpo",icon:"M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"},
+    {id:"settings",label:"Setup",icon:"M4 7h10M18 7h2M4 17h2M10 17h10M16 5a2 2 0 100 4 2 2 0 000-4zM8 15a2 2 0 100 4 2 2 0 000-4z"},
   ];
-
-  const NAV_ICONS = {
-    dashboard:"M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6",
-    quests:"M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z",
-    tasknotes:"M9 11l3 3L22 4M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z",
-    agent:"M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z",
-    brainstorm:"M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z",
-    salute:"M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l7.78-7.78a5.5 5.5 0 000-7.78z",
-    checkin:"M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01",
-    diary:"M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.247m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.247",
-    goals:"M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z",
-    clients:"M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z",
-    finance:"M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
-    leads:"M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
-    settings:"M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z",
-  };
 
   if(!session && getSB()) {
     return (
-      <div style={{minHeight:"100dvh",background:"#03030a",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+      <div style={{minHeight:"100dvh",background:"#000000",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
         <GS/>
         <div style={{width:"100%",maxWidth:380}}>
           <div style={{textAlign:"center",marginBottom:32}}>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:28,fontWeight:900,color:"#4fc3f7",letterSpacing:"0.25em",textShadow:"0 0 30px #4fc3f744"}} className="rp">THE SYSTEM</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:"#384560",letterSpacing:"0.15em",marginTop:6}}>STUDIO BRILLO // PLAYER ACCESS</div>
+            <div style={{fontFamily:"'Nulshock','Inter',sans-serif",fontSize:28,fontWeight:900,color:"#DFFF00",letterSpacing:"0.25em",textShadow:"none"}} >THE SYSTEM</div>
+            <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",letterSpacing:"0.15em",marginTop:6}}>STUDIO BRILLO</div>
           </div>
-          <div style={{background:"#07071a",border:"1px solid #1a1a3a",borderRadius:10,padding:28}}>
+          <div style={{background:"#1A1A1A",border:"1px solid rgba(223,255,0,0.28)",borderRadius:10,padding:28}}>
             <div style={{marginBottom:14}}>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:11,color:"#384560",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:6}}>Email</div>
-              <input type="email" value={loginEmail} onChange={e=>setLoginEmail(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleLogin()} placeholder="email" style={{width:"100%",background:"#03030a",border:"1px solid #1a1a3a",borderRadius:6,color:"#ccd6f0",padding:"11px 13px",fontSize:14,fontFamily:"'Share Tech Mono',monospace",outline:"none",boxSizing:"border-box"}}/>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:6}}>Email</div>
+              <input type="email" value={loginEmail} onChange={e=>setLoginEmail(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleLogin()} placeholder="email" style={{width:"100%",background:"#000000",border:"1px solid rgba(223,255,0,0.28)",borderRadius:6,color:"#FFFFFF",padding:"11px 13px",fontSize:14,fontFamily:"'Inter',system-ui,sans-serif",outline:"none",boxSizing:"border-box"}}/>
             </div>
             <div style={{marginBottom:20}}>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:11,color:"#384560",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:6}}>Password</div>
-              <input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleLogin()} placeholder="••••••••" style={{width:"100%",background:"#03030a",border:"1px solid #1a1a3a",borderRadius:6,color:"#ccd6f0",padding:"11px 13px",fontSize:14,fontFamily:"'Share Tech Mono',monospace",outline:"none",boxSizing:"border-box"}}/>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:6}}>Password</div>
+              <input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleLogin()} placeholder="••••••••" style={{width:"100%",background:"#000000",border:"1px solid rgba(223,255,0,0.28)",borderRadius:6,color:"#FFFFFF",padding:"11px 13px",fontSize:14,fontFamily:"'Inter',system-ui,sans-serif",outline:"none",boxSizing:"border-box"}}/>
             </div>
-            {loginError && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:"#f44336",marginBottom:14}}>{loginError}</div>}
-            <button onClick={handleLogin} disabled={loginLoading} style={{width:"100%",background:"#0a0a2a",border:"1px solid #4fc3f7",borderRadius:6,color:"#4fc3f7",padding:"13px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:14,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
-              {loginLoading?"[ ACCESSO... ]":"[ ACCEDI ]"}
+            {loginError && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#f44336",marginBottom:14}}>{loginError}</div>}
+            <button onClick={handleLogin} disabled={loginLoading} style={{width:"100%",background:"rgba(223,255,0,0.10)",border:"1px solid #DFFF00",borderRadius:6,color:"#DFFF00",padding:"13px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
+              {loginLoading?"ACCESSO...":"ACCEDI"}
             </button>
           </div>
           <div style={{textAlign:"center",marginTop:20}}>
-            <button onClick={()=>setShowKeys(!showKeys)} style={{background:"none",border:"none",color:"#384560",cursor:"pointer",fontFamily:"'Share Tech Mono',monospace",fontSize:10}}>configura supabase</button>
+            <button onClick={()=>setShowKeys(!showKeys)} style={{background:"none",border:"none",color:"#A0A0A0",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:10}}>configura supabase</button>
           </div>
           {showKeys && (
-            <div style={{marginTop:16,background:"#07071a",border:"1px solid #1a1a3a",borderRadius:10,padding:20}}>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:11,color:"#384560",marginBottom:8}}>SUPABASE URL</div>
-              <input value={keyDraft.sbUrl||""} onChange={e=>setKeyDraft({...keyDraft,sbUrl:e.target.value})} placeholder="https://xxx.supabase.co" style={{width:"100%",background:"#03030a",border:"1px solid #1a1a3a",borderRadius:6,color:"#ccd6f0",padding:"9px",fontSize:12,fontFamily:"'Share Tech Mono',monospace",outline:"none",boxSizing:"border-box",marginBottom:8}}/>
-              <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:11,color:"#384560",marginBottom:8}}>ANON KEY</div>
-              <input type="password" value={keyDraft.sbKey||""} onChange={e=>setKeyDraft({...keyDraft,sbKey:e.target.value})} placeholder="eyJ..." style={{width:"100%",background:"#03030a",border:"1px solid #1a1a3a",borderRadius:6,color:"#ccd6f0",padding:"9px",fontSize:12,fontFamily:"'Share Tech Mono',monospace",outline:"none",boxSizing:"border-box",marginBottom:12}}/>
-              <button onClick={saveKeys} style={{width:"100%",background:"#0a0a2a",border:"1px solid #4fc3f7",borderRadius:6,color:"#4fc3f7",padding:"9px",cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",fontSize:12,fontWeight:700}}>SALVA</button>
+            <div style={{marginTop:16,background:"#1A1A1A",border:"1px solid rgba(223,255,0,0.28)",borderRadius:10,padding:20}}>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",marginBottom:8}}>SUPABASE URL</div>
+              <input value={keyDraft.sbUrl||""} onChange={e=>setKeyDraft({...keyDraft,sbUrl:e.target.value})} placeholder="https://xxx.supabase.co" style={{width:"100%",background:"#000000",border:"1px solid rgba(223,255,0,0.28)",borderRadius:6,color:"#FFFFFF",padding:"9px",fontSize:12,fontFamily:"'Inter',system-ui,sans-serif",outline:"none",boxSizing:"border-box",marginBottom:8}}/>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",marginBottom:8}}>ANON KEY</div>
+              <input type="password" value={keyDraft.sbKey||""} onChange={e=>setKeyDraft({...keyDraft,sbKey:e.target.value})} placeholder="eyJ..." style={{width:"100%",background:"#000000",border:"1px solid rgba(223,255,0,0.28)",borderRadius:6,color:"#FFFFFF",padding:"9px",fontSize:12,fontFamily:"'Inter',system-ui,sans-serif",outline:"none",boxSizing:"border-box",marginBottom:12}}/>
+              <button onClick={saveKeys} style={{width:"100%",background:"rgba(223,255,0,0.10)",border:"1px solid #DFFF00",borderRadius:6,color:"#DFFF00",padding:"9px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,fontWeight:700}}>SALVA</button>
             </div>
           )}
         </div>
@@ -3378,105 +3050,92 @@ Tono diretto, da coach.`;
     );
   }
 
+  const BASE = import.meta.env.BASE_URL;
   return (
-    <div className="app-shell" style={{minHeight:"100dvh",background:C.bg,color:C.text,fontSize:window.innerWidth>1400?"20px":window.innerWidth>1100?"18px":window.innerWidth>768?"16px":"14px"}}>
+    <div className="app-shell" style={{minHeight:"100dvh",background:C.bg,color:C.text,fontSize:window.innerWidth>1100?"16px":"14px"}}>
       <GS/>
-      {/* Fixed header */}
-      <div style={{position:"fixed",top:0,left:0,right:0,zIndex:50,background:C.bg,borderBottom:`1px solid ${C.border}`}}>
-        <Row style={{padding:"10px clamp(14px,4vw,60px) 0",justifyContent:"space-between"}}>
-          <div>
-            <div style={{fontFamily:"'Cinzel',serif",fontSize:14,fontWeight:900,color:C.accent,letterSpacing:"0.25em",textShadow:`0 0 20px ${C.accent}44`}} className="rp">THE SYSTEM</div>
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:8,color:"#384560",letterSpacing:"0.12em"}}>PLAYER: ANDREA // STUDIO BRILLO</div>
-          </div>
-          <Row gap={8}>
-            {syncing && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:6,color:C.gold}}>⟳</div>}
-            {syncError && <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:6,color:C.danger,cursor:"pointer"}} onClick={async()=>{const t=await sbAuth.getValidToken();if(t){setSyncing(true);await DB.pushAll(stateRef.current);setLastSync(new Date());setSyncError(false);setSyncing(false);}}}>⚠ RETRY</div>}
-            <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:16,color:syncError?C.danger:sbConnected?C.success:C.danger}}>
-              {syncError?"● ERR":sbConnected?"● SYNC":"○ OFFLINE"}
+      {/* Header */}
+      <div style={{position:"fixed",top:0,left:0,right:0,zIndex:50,background:C.bg,borderBottom:`1px dashed ${C.border}`}}>
+        <Row style={{padding:"10px clamp(14px,4vw,60px)",justifyContent:"space-between"}}>
+          <Row gap={10}>
+            <img src={`${BASE}sblogo.png`} alt="Studio Brillo" style={{width:30,height:30,objectFit:"contain"}}/>
+            <div style={{fontFamily:F_NUL,fontSize:13,color:"#fff",letterSpacing:"0.12em"}}>THE SYSTEM</div>
+          </Row>
+          <Row gap={10}>
+            {syncing && <div style={{fontFamily:F_UI,fontSize:11,color:C.accent}}>sync...</div>}
+            {syncError && <div style={{fontFamily:F_UI,fontSize:11,color:C.danger,cursor:"pointer",fontWeight:700}} onClick={async()=>{const t=await sbAuth.getValidToken();if(t){setSyncing(true);await DB.pushAll(stateRef.current);setLastSync(new Date());setSyncError(false);setSyncing(false);}}}>RIPROVA</div>}
+            <div style={{fontFamily:F_UI,fontSize:11,fontWeight:600,letterSpacing:"0.15em",color:syncError?C.danger:sbConnected?C.accent:C.danger}}>
+              {syncError?"ERRORE":sbConnected?"SYNC":"OFFLINE"}
             </div>
-            <Btn variant="ghost" size="sm" onClick={openKeys} style={{fontSize:16,padding:"3px 8px"}}>API</Btn>
+            <Btn variant="ghost" size="sm" onClick={openKeys}>API</Btn>
           </Row>
         </Row>
-        <div style={{display:"flex",overflowX:"auto",scrollbarWidth:"none",marginTop:8,borderTop:`1px solid ${C.border}`,padding:`0 clamp(14px,4vw,60px)`}}>
-          {nav.map(({id,label})=>{
-            const active = tab===id;
-            const path = NAV_ICONS[id]||"";
-            return (
-              <button key={id} onClick={()=>setTab(id)} style={{color:active?C.accent:"#384560",cursor:"pointer",padding:"7px 11px",fontFamily:"'Rajdhani',sans-serif",fontSize:"clamp(8px,1vw,12px)",letterSpacing:"0.08em",textTransform:"uppercase",transition:"all .2s",display:"flex",flexDirection:"column",alignItems:"center",gap:3,fontWeight:active?700:400,background:"none",border:"none",borderBottom:`2px solid ${active?C.accent:"transparent"}`,flexShrink:0}}>
-                <svg width={active?17:15} height={active?17:15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>
-                {label}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       {/* Content */}
-      <div style={{padding:"96px clamp(14px,4vw,60px) 50px",maxWidth:860,margin:"0 auto"}}>
-        {!loaded && <div style={{textAlign:"center",padding:"60px 0",fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.textDim}}>// caricamento dati...</div>}
+      <div style={{padding:"72px clamp(14px,4vw,60px) 120px",maxWidth:860,margin:"0 auto"}}>
+        {!loaded && <div style={{textAlign:"center",padding:"60px 0",fontFamily:F_UI,fontSize:13,color:C.textDim}}>Caricamento dati...</div>}
         {loaded && (
           <>
-            {tab==="dashboard" && <Dashboard clients={clients} leads={leads} quests={quests} tasks={tasks} workoutLog={workoutLog} dietLog={dietLog} moodLog={moodLog} goals={goals} payments={payments} onWeeklyReview={generateWeeklyReport} anthropicKey={apiKeys.anthropic} smokeLog={smokeLog} setSmokeLog={setSmokeLog}/>}
-            {tab==="quests" && <QuestsView quests={quests} setQuests={setQuests} moodLog={moodLog} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys}/>}
-            {tab==="tasknotes" && <TaskNotesView tasks={tasks} setTasks={setTasks} notes={notes} setNotes={setNotes} projects={projects} setProjects={setProjects} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys} clients={clients} apiKeys={apiKeys}/>}
-            {tab==="agent" && <AgentView clients={clients} leads={leads} quests={quests} tasks={tasks} ideas={ideas} workoutLog={workoutLog} dietLog={dietLog} moodLog={moodLog} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys}/>}
-            {tab==="brainstorm" && <BrainstormView ideas={ideas||[]} setIdeas={setIdeas} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys}/>}
-            {tab==="salute" && <SaluteView workoutLog={workoutLog} setWorkoutLog={setWorkoutLog} dietLog={dietLog} setDietLog={setDietLog} weightLog={weightLog} setWeightLog={setWeightLog}/>}
-            {tab==="checkin" && <CheckinView moodLog={moodLog} setMoodLog={setMoodLog} habits={habits} setHabits={setHabits} habitLog={habitLog} setHabitLog={setHabitLog} slotDays={slotDays} slotStart={slotStart} setSlotDays={setSlotDays} setSlotStart={setSlotStart} smokeLog={smokeLog} setSmokeLog={setSmokeLog} focusLog={focusLog} setFocusLog={setFocusLog}/>}
-            {tab==="diary" && <DiaryView moodLog={moodLog} setMoodLog={setMoodLog} dietLog={dietLog} setDietLog={setDietLog} smokeLog={smokeLog} setSmokeLog={setSmokeLog} workoutLog={workoutLog} setWorkoutLog={setWorkoutLog} focusLog={focusLog} setFocusLog={setFocusLog} anthropicKey={apiKeys.anthropic}/>}
-            {tab==="goals" && <GoalsView goals={goals} setGoals={setGoals}/>}
-            {tab==="clients" && <ClientsView clients={clients} setClients={setClients}/>}
-            {tab==="finance" && <FinanceView clients={clients} payments={payments} setPayments={setPayments}/>}
-            
-            {tab==="settings" && <SettingsView quests={quests} setQuests={setQuests} clients={clients} leads={leads} tasks={tasks} ideas={ideas} goals={goals} notes={notes} payments={payments} workoutLog={workoutLog} dietLog={dietLog} moodLog={moodLog} weightLog={weightLog} habits={habits} habitLog={habitLog} slotDays={slotDays} slotStart={slotStart} apiKeys={apiKeys} keyDraft={keyDraft} setKeyDraft={setKeyDraft} saveKeys={saveKeys} onSyncNow={()=>DB.pushAll(stateRef.current)}/>}
+            {tab==="today" && <TodayView tasks={tasks} setTasks={setTasks} payments={payments} workoutLog={workoutLog} smokeLog={smokeLog} setSmokeLog={setSmokeLog} onWeeklyReview={generateWeeklyReport} go={setTab}/>}
+            {tab==="tasks" && <TaskNotesView tasks={tasks} setTasks={setTasks} notes={notes} setNotes={setNotes} projects={projects} setProjects={setProjects} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys} clients={clients} apiKeys={apiKeys}
+              extra={[["ideas","Ideas",<BrainstormView ideas={ideas||[]} setIdeas={setIdeas} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys}/>],
+                      ["agent","Agent",<AgentView clients={clients} leads={leads} tasks={tasks} ideas={ideas} workoutLog={workoutLog} dietLog={dietLog} moodLog={moodLog} anthropicKey={apiKeys.anthropic} onNeedKey={openKeys}/>]]}/>}
+            {tab==="money" && <TabbedView storeKey="ts_sub_money" items={[
+              ["clients","Clienti",<ClientsView clients={clients} setClients={setClients}/>],
+              ["finance","Soldi",<FinanceView clients={clients} payments={payments} setPayments={setPayments}/>],
+              ["invoice","Fattura",<InvoiceCalc/>],
+            ]}/>}
+            {tab==="body" && <TabbedView storeKey="ts_sub_body" items={[
+              ["health","Salute",<SaluteView workoutLog={workoutLog} setWorkoutLog={setWorkoutLog} dietLog={dietLog} setDietLog={setDietLog} weightLog={weightLog} setWeightLog={setWeightLog}/>],
+              ["checkin","Check-in",<CheckinView moodLog={moodLog} setMoodLog={setMoodLog} habits={habits} setHabits={setHabits} habitLog={habitLog} setHabitLog={setHabitLog} slotDays={slotDays} slotStart={slotStart} setSlotDays={setSlotDays} setSlotStart={setSlotStart} smokeLog={smokeLog} setSmokeLog={setSmokeLog} focusLog={focusLog} setFocusLog={setFocusLog}/>],
+              ["diary","Diario",<DiaryView moodLog={moodLog} setMoodLog={setMoodLog} dietLog={dietLog} setDietLog={setDietLog} smokeLog={smokeLog} setSmokeLog={setSmokeLog} workoutLog={workoutLog} setWorkoutLog={setWorkoutLog} focusLog={focusLog} setFocusLog={setFocusLog} anthropicKey={apiKeys.anthropic}/>],
+              ["goals","Goals",<GoalsView goals={goals} setGoals={setGoals}/>],
+            ]}/>}
+            {tab==="settings" && <SettingsView clients={clients} leads={leads} tasks={tasks} ideas={ideas} goals={goals} notes={notes} payments={payments} workoutLog={workoutLog} dietLog={dietLog} moodLog={moodLog} weightLog={weightLog} habits={habits} habitLog={habitLog} slotDays={slotDays} slotStart={slotStart} apiKeys={apiKeys} keyDraft={keyDraft} setKeyDraft={setKeyDraft} saveKeys={saveKeys} onSyncNow={()=>DB.pushAll(stateRef.current)}/>}
           </>
         )}
       </div>
 
+      {/* Bottom nav */}
+      <nav style={{position:"fixed",bottom:0,left:0,right:0,zIndex:50,background:C.bg,borderTop:`1px dashed ${C.border}`,paddingBottom:"env(safe-area-inset-bottom)"}}>
+        <div style={{display:"flex",maxWidth:860,margin:"0 auto",padding:"6px 6px 10px"}}>
+          {tabs.map(({id,label,icon})=>{
+            const on = tab===id;
+            return (
+              <button key={id} onClick={()=>{setTab(id);window.scrollTo(0,0);}} aria-label={label} style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",alignItems:"center",gap:4,background:"none",border:"none",cursor:"pointer",color:on?C.accent:C.textDim,fontFamily:F_UI,fontSize:10,fontWeight:on?700:500,letterSpacing:"0.06em",textTransform:"uppercase",lineHeight:1.15,textAlign:"center",padding:"4px 2px"}}>
+                <div style={{width:5,height:5,borderRadius:"50%",background:on?C.accent:"transparent"}}/>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icon}/></svg>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {/* Modals */}
       {weeklyModal && (
-        <Modal title="📊 Review Settimanale" onClose={()=>{setWeeklyModal(false);setWeeklyReport(null);}}>
-          {weeklyLoading && <div style={{textAlign:"center",padding:"30px 0",fontFamily:"'Share Tech Mono',monospace",fontSize:13,color:C.accent}}>Analisi in corso...</div>}
+        <Modal title="Review settimanale" onClose={()=>{setWeeklyModal(false);setWeeklyReport(null);}}>
+          {weeklyLoading && <div style={{textAlign:"center",padding:"30px 0",fontFamily:F_UI,fontSize:13,color:C.accent}}>Analisi in corso...</div>}
           {weeklyReport && !weeklyLoading && (
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:16,color:C.text,lineHeight:1.8,whiteSpace:"pre-wrap"}}>
+            <div style={{fontFamily:F_UI,fontSize:15,color:C.text,lineHeight:1.7,whiteSpace:"pre-wrap"}}>
               {weeklyReport.split("**").map((part,i)=>i%2===1?<strong key={i} style={{color:C.accent}}>{part}</strong>:<span key={i}>{part}</span>)}
             </div>
           )}
-          {!weeklyLoading && <Btn style={{width:"100%",justifyContent:"center",marginTop:16}} onClick={()=>{setWeeklyModal(false);setWeeklyReport(null);}}>[ CHIUDI ]</Btn>}
-        </Modal>
-      )}
-      {aiQuestModal && aiQuestSuggestions && (
-        <Modal title="⚡ Quest del Giorno — AI" onClose={()=>setAiQuestModal(false)}>
-          <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:13,color:C.textDim,marginBottom:14}}>The System suggerisce queste quest per oggi:</div>
-          <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:16}}>
-            {aiQuestSuggestions.map((q,i)=>(
-              <div key={i} style={{background:C.bg,border:`1px solid ${C.borderHi}`,borderRadius:6,padding:"10px 14px",fontFamily:"'Share Tech Mono',monospace",fontSize:12,color:C.text,lineHeight:1.5}}>
-                <span style={{color:C.accent,marginRight:8}}>{i+1}.</span>{q}
-              </div>
-            ))}
-          </div>
-          <Row gap={8}>
-            <Btn variant="ghost" style={{flex:1,justifyContent:"center"}} onClick={()=>setAiQuestModal(false)}>Ignora</Btn>
-            <Btn style={{flex:2,justifyContent:"center"}} onClick={()=>{
-              const newQ = aiQuestSuggestions.map(text=>({id:uid(),text,done:false,fixed:false}));
-              setQuests(q=>[...q.filter(x=>x.fixed),...newQ]);
-              newQ.forEach(q=>pushItem("quests",q));
-              setAiQuestModal(false);
-            }}>[ AGGIUNGI ]</Btn>
-          </Row>
+          {!weeklyLoading && <Btn style={{width:"100%",justifyContent:"center",marginTop:16}} onClick={()=>{setWeeklyModal(false);setWeeklyReport(null);}}>Chiudi</Btn>}
         </Modal>
       )}
       {showKeys && (
-        <Modal title="System Configuration" onClose={()=>setShowKeys(false)}>
+        <Modal title="Configurazione" onClose={()=>setShowKeys(false)}>
           <Card style={{marginBottom:10}}>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:10,color:C.accent,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>API Keys</div>
+            <div style={{fontFamily:F_UI,fontSize:11,color:C.accent,letterSpacing:"0.28em",textTransform:"uppercase",marginBottom:12,fontWeight:600}}>/ API Keys</div>
             <Label>Anthropic API Key</Label>
             <Input type="password" value={keyDraft.anthropic||""} onChange={e=>setKeyDraft({...keyDraft,anthropic:e.target.value})} placeholder="sk-ant-..."/>
             <Label>Apify API Key</Label>
             <Input type="password" value={keyDraft.apify||""} onChange={e=>setKeyDraft({...keyDraft,apify:e.target.value})} placeholder="apify_api_..."/>
           </Card>
-          <Card style={{marginBottom:10,borderColor:C.success+"33"}}>
-            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:10,color:C.success,letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:12}}>Supabase</div>
+          <Card style={{marginBottom:10}}>
+            <div style={{fontFamily:F_UI,fontSize:11,color:C.accent,letterSpacing:"0.28em",textTransform:"uppercase",marginBottom:12,fontWeight:600}}>/ Supabase</div>
             <Label>Project URL</Label>
             <Input value={keyDraft.sbUrl||""} onChange={e=>setKeyDraft({...keyDraft,sbUrl:e.target.value})} placeholder="https://xxxx.supabase.co"/>
             <Label>Anon Public Key</Label>
@@ -3484,7 +3143,7 @@ Tono diretto, da coach.`;
           </Card>
           <Row gap={8}>
             <Btn variant="ghost" style={{flex:1,justifyContent:"center"}} onClick={()=>setShowKeys(false)}>Annulla</Btn>
-            <Btn style={{flex:2,justifyContent:"center"}} onClick={saveKeys}>[ Salva ]</Btn>
+            <Btn style={{flex:2,justifyContent:"center"}} onClick={saveKeys}>Salva</Btn>
           </Row>
         </Modal>
       )}
