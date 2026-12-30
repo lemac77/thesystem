@@ -2871,6 +2871,23 @@ export default function App() {
     setLoginLoading(false);
   };
 
+  // Reset password: il link della mail porta qui con un token nell'indirizzo
+  const [recTok, setRecTok] = useState(()=>{ try{ const h=new URLSearchParams(window.location.hash.replace(/^#/,"")); return h.get("type")==="recovery"?h.get("access_token"):null; }catch{ return null; } });
+  const [newPass, setNewPass] = useState("");
+  const [resetMsg, setResetMsg] = useState("");
+  const handleReset = async () => {
+    if(newPass.length<8){ setLoginError("Minimo 8 caratteri"); return; }
+    const sb = getSB(); if(!sb) return;
+    setLoginLoading(true); setLoginError("");
+    try{
+      const res = await fetch(`${sb.url}/auth/v1/user`,{method:"PUT",headers:{"apikey":sb.key,"Authorization":`Bearer ${recTok}`,"Content-Type":"application/json"},body:JSON.stringify({password:newPass})});
+      const d = await res.json().catch(()=>({}));
+      if(!res.ok){ setLoginError(d.msg||d.error_description||"Link scaduto, richiedine uno nuovo"); }
+      else { setResetMsg("Password cambiata. Ora accedi."); setNewPass(""); setRecTok(null); window.history.replaceState(null,"",window.location.pathname); }
+    }catch(e){ setLoginError(e.message); }
+    setLoginLoading(false);
+  };
+
   const handleLogout = () => { sbAuth.signOut(); setSession(null); };
 
   // Data state - all from Supabase
@@ -3023,6 +3040,13 @@ Tono diretto, da coach.`;
             <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",letterSpacing:"0.15em",marginTop:6}}>STUDIO BRILLO</div>
           </div>
           <div style={{background:"#1A1A1A",border:"1px solid rgba(223,255,0,0.28)",borderRadius:10,padding:28}}>
+            {recTok ? (<>
+              <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:6}}>Nuova password</div>
+              <input type="password" value={newPass} onChange={e=>setNewPass(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleReset()} placeholder="almeno 8 caratteri" style={{width:"100%",background:"#000000",border:"1px solid rgba(223,255,0,0.28)",borderRadius:6,color:"#FFFFFF",padding:"11px 13px",fontSize:14,fontFamily:"'Inter',system-ui,sans-serif",outline:"none",boxSizing:"border-box",marginBottom:16}}/>
+              {loginError && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#f44336",marginBottom:14}}>{loginError}</div>}
+              <button onClick={handleReset} disabled={loginLoading} style={{width:"100%",background:"rgba(223,255,0,0.10)",border:"1px solid #DFFF00",borderRadius:6,color:"#DFFF00",padding:"13px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:13,letterSpacing:"0.2em",fontWeight:700}}>{loginLoading?"SALVO...":"SALVA PASSWORD"}</button>
+            </>) : (<>
+            {resetMsg && <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:12,color:"#3ddc84",marginBottom:14}}>{resetMsg}</div>}
             <div style={{marginBottom:14}}>
               <div style={{fontFamily:"'Inter',system-ui,sans-serif",fontSize:11,color:"#A0A0A0",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:6}}>Email</div>
               <input type="email" value={loginEmail} onChange={e=>setLoginEmail(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleLogin()} placeholder="email" style={{width:"100%",background:"#000000",border:"1px solid rgba(223,255,0,0.28)",borderRadius:6,color:"#FFFFFF",padding:"11px 13px",fontSize:14,fontFamily:"'Inter',system-ui,sans-serif",outline:"none",boxSizing:"border-box"}}/>
@@ -3035,6 +3059,7 @@ Tono diretto, da coach.`;
             <button onClick={handleLogin} disabled={loginLoading} style={{width:"100%",background:"rgba(223,255,0,0.10)",border:"1px solid #DFFF00",borderRadius:6,color:"#DFFF00",padding:"13px",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:14,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase"}}>
               {loginLoading?"ACCESSO...":"ACCEDI"}
             </button>
+            </>)}
           </div>
           <div style={{textAlign:"center",marginTop:20}}>
             <button onClick={()=>setShowKeys(!showKeys)} style={{background:"none",border:"none",color:"#A0A0A0",cursor:"pointer",fontFamily:"'Inter',system-ui,sans-serif",fontSize:10}}>configura supabase</button>
