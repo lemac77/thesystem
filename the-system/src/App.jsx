@@ -41,7 +41,7 @@ const SB_SCHEMA = {
   leads:    ["id","name","contact","sector","stage","source","notes","contacted","created_at","user_id","website"],
   notes:    ["id","text","created_at","time","user_id"],
   payments: ["id","expected_id","client_id","amount","date","note","type","user_id"],
-  tasks:    ["id","text","done","xp","created_at","done_at","due_at","user_id"],
+  tasks:    ["id","text","done","xp","created_at","done_at","due_at","notes","attachments","user_id"],
   settings: ["key","value","user_id"],
 };
 
@@ -1030,7 +1030,80 @@ const GoalsView = ({goals, setGoals}) => {
 };
 
 // ─── TASKS ───────────────────────────────────────────────────────────────────
+// ─── ALLEGATI TASK (Supabase Storage, cartella privata) ──────────────────────
+const TF_BUCKET = "task-files";
+const tfFetch = async (path, opts={}) => {
+  const sb = getSB(); const token = await sbAuth.getValidToken();
+  if(!sb||!token) throw new Error("Non connesso");
+  return fetch(`${sb.url}/storage/v1/${path}`, {...opts, headers:{"apikey":sb.key,"Authorization":`Bearer ${token}`,...(opts.headers||{})}});
+};
+const tfUpload = async (taskId, file) => {
+  const safe = file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+  const path = `${getUID()}/${taskId}/${Date.now()}-${safe}`;
+  const res = await tfFetch(`object/${TF_BUCKET}/${path}`, {method:"POST", headers:{"Content-Type":file.type||"application/octet-stream","x-upsert":"false"}, body:file});
+  if(!res.ok) throw new Error("Upload fallito");
+  return {path, name:file.name, size:file.size, type:file.type||""};
+};
+const tfOpen = async (path) => {
+  const w = window.open("", "_blank");
+  try {
+    const res = await tfFetch(`object/sign/${TF_BUCKET}/${path}`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({expiresIn:600})});
+    const d = await res.json();
+    if(!d.signedURL) throw new Error("no url");
+    const url = `${getSB().url}/storage/v1${d.signedURL}`;
+    if(w) w.location.href = url; else window.location.href = url;
+  } catch { if(w) w.close(); alert("Non riesco ad aprire il file"); }
+};
+const tfDelete = async (path) => { try { await tfFetch(`object/${TF_BUCKET}/${path}`, {method:"DELETE"}); } catch {} };
+const fmtSize = (n) => n>1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1,Math.round(n/1024))+" KB";
+
+const TaskDetail = ({task, onSave}) => {
+  const [notes, setNotes] = useState(task.notes||"");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const files = Array.isArray(task.attachments)?task.attachments:[];
+  const saveNotes = () => { if((task.notes||"")!==notes) onSave({...task, notes}); };
+  const onPick = async (e) => {
+    const picked = Array.from(e.target.files||[]); e.target.value="";
+    if(!picked.length) return;
+    setBusy(true); setErr("");
+    let list = files;
+    for(const f of picked){
+      if(f.size>20*1024*1024){ setErr(f.name+" supera 20 MB"); continue; }
+      try { list = [...list, await tfUpload(task.id, f)]; } catch(x){ setErr("Upload fallito: "+f.name); }
+    }
+    onSave({...task, notes, attachments:list});
+    setBusy(false);
+  };
+  const removeFile = async (f) => {
+    if(!window.confirm("Elimino "+f.name+"?")) return;
+    await tfDelete(f.path);
+    onSave({...task, notes, attachments:files.filter(x=>x.path!==f.path)});
+  };
+  return (
+    <div style={{width:"100%",flexBasis:"100%",marginTop:4,paddingTop:10,borderTop:`1px dashed ${C.border}`}}>
+      <div style={{fontFamily:F_UI,fontSize:10,color:C.accent,letterSpacing:"0.28em",textTransform:"uppercase",marginBottom:6,fontWeight:600}}>/ Note</div>
+      <textarea value={notes} onChange={e=>setNotes(e.target.value)} onBlur={saveNotes} placeholder="Dettagli, link, passaggi..." style={{width:"100%",minHeight:90,background:C.bg,border:`1px solid ${C.border}`,borderRadius:8,color:C.text,padding:"10px 12px",fontSize:14,fontFamily:F_UI,outline:"none",boxSizing:"border-box",resize:"vertical",lineHeight:1.5}}/>
+      <div style={{fontFamily:F_UI,fontSize:10,color:C.accent,letterSpacing:"0.28em",textTransform:"uppercase",margin:"12px 0 6px",fontWeight:600}}>/ Allegati</div>
+      {files.map(f=>(
+        <div key={f.path} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",marginBottom:6,background:C.panel,border:`1px dashed ${C.border}`,borderRadius:8}}>
+          <button onClick={()=>tfOpen(f.path)} style={{flex:1,minWidth:0,textAlign:"left",background:"none",border:"none",color:C.text,cursor:"pointer",fontFamily:F_UI,fontSize:13,padding:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</button>
+          <span style={{fontFamily:F_UI,fontSize:11,color:C.textDim,flexShrink:0}}>{fmtSize(f.size||0)}</span>
+          <button onClick={()=>removeFile(f)} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 2px"}}>×</button>
+        </div>
+      ))}
+      {err && <div style={{fontFamily:F_UI,fontSize:11,color:C.danger,marginBottom:6}}>{err}</div>}
+      <label style={{display:"inline-block",padding:"9px 14px",border:`1px dashed ${C.accent}`,borderRadius:8,color:C.accent,fontFamily:F_UI,fontSize:12,letterSpacing:"0.12em",textTransform:"uppercase",cursor:busy?"default":"pointer",opacity:busy?.6:1}}>
+        {busy?"Carico...":"+ Aggiungi file"}
+        <input type="file" multiple onChange={onPick} disabled={busy} style={{display:"none"}}/>
+      </label>
+    </div>
+  );
+};
+
 const TasksView = ({tasks, setTasks, anthropicKey, onNeedKey, clients=[]}) => {
+  const [openId, setOpenId] = useState(null);
+  const saveTask = (t) => { setTasks(prev=>prev.map(x=>x.id===t.id?t:x)); pushItem("tasks", t); };
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [taskClientId, setTaskClientId] = useState("");
@@ -1075,6 +1148,8 @@ Max 5 task. Niente altro oltre al JSON.`}]})});
     pushItem("tasks", updatedTask);
   };
   const del = (id) => {
+    const old = tasks.find(t=>t.id===id);
+    (old?.attachments||[]).forEach(f=>tfDelete(f.path));
     setTasks(prev=>prev.filter(t=>t.id!==id));
     deleteItem("tasks", id);
   };
@@ -1122,12 +1197,14 @@ Max 5 task. Niente altro oltre al JSON.`}]})});
 
         <div style={{display:"flex",flexDirection:"column",gap:6}}>
           {shown.map(t=>(
-            <div key={t.id} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:t.done?`${C.purple}08`:C.bg,border:`1px solid ${t.done?C.purple+"44":C.border}`,borderRadius:6,transition:"all .2s"}}>
+            <div key={t.id} style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:10,padding:"10px 12px",background:t.done?`${C.purple}08`:C.bg,border:`1px solid ${t.done?C.purple+"44":C.border}`,borderRadius:6,transition:"all .2s"}}>
               <button onClick={()=>toggle(t.id)} style={{width:17,height:17,borderRadius:3,border:`1px solid ${t.done?C.purple:C.borderHi}`,background:t.done?C.purple:"transparent",cursor:"pointer",flexShrink:0,fontSize:16,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",transition:"all .2s"}}>
                 {t.done&&"✓"}
               </button>
-              <div style={{flex:1,minWidth:0}}><span style={{display:"block",wordBreak:"break-word",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:t.done?C.textDim:C.text,textDecoration:t.done?"line-through":"none",lineHeight:1.4}}>{t.text}</span><DueBadge iso={t.due_at} done={t.done}/></div>
+              <div onClick={()=>setOpenId(openId===t.id?null:t.id)} style={{flex:1,minWidth:0,cursor:"pointer"}}><span style={{display:"block",wordBreak:"break-word",fontFamily:"'Inter',system-ui,sans-serif",fontSize:16,color:t.done?C.textDim:C.text,textDecoration:t.done?"line-through":"none",lineHeight:1.4}}>{t.text}</span><DueBadge iso={t.due_at} done={t.done}/>{(t.notes||(t.attachments&&t.attachments.length>0))&&<span style={{fontFamily:F_UI,fontSize:11,color:C.textDim}}>{t.notes?"≡ ":""}{t.attachments&&t.attachments.length>0?`📎 ${t.attachments.length}`:""}</span>}</div>
+              <button onClick={()=>setOpenId(openId===t.id?null:t.id)} style={{background:"none",border:"none",color:C.accent,cursor:"pointer",fontSize:13,lineHeight:1,padding:"0 4px",flexShrink:0,transform:openId===t.id?"rotate(180deg)":"none"}}>▾</button>
               <button onClick={()=>del(t.id)} style={{background:"none",border:"none",color:C.textMuted,cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 2px",flexShrink:0}}>×</button>
+              {openId===t.id && <TaskDetail task={t} onSave={saveTask}/>}
             </div>
           ))}
         </div>
