@@ -6,10 +6,13 @@ const LS = {
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 // ─── SUPABASE SYNC ────────────────────────────────────────────────────────────
+// URL e chiave anon arrivano dalla build (secret di GitHub), non stanno nel codice
+const SB_DEFAULT_URL = import.meta.env.VITE_SB_URL || "";
+const SB_DEFAULT_KEY = import.meta.env.VITE_SB_KEY || "";
 const getSB = () => {
   try {
-    const url = localStorage.getItem("ts_sb_url");
-    const key = localStorage.getItem("ts_sb_key");
+    const url = localStorage.getItem("ts_sb_url") || SB_DEFAULT_URL;
+    const key = localStorage.getItem("ts_sb_key") || SB_DEFAULT_KEY;
     if(!url||!key) return null;
     return {url,key};
   } catch { return null; }

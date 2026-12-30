@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: '20'
       - name: Install and build
+        env:
+          VITE_SB_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SB_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           cd the-system
           npm install
